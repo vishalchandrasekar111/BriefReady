@@ -1,7 +1,9 @@
 from flask import Flask, jsonify, render_template, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from engine.clarification_updates import ClarificationError, MAX_ANSWER_LENGTH, replay_clarifications
+from engine.clarification_updates import (
+    ClarificationError, MAX_ANSWER_LENGTH, MAX_CLARIFICATIONS, replay_clarifications, restore_analysis,
+)
 from engine.extractor import analyse_request
 
 app = Flask(__name__)
@@ -13,12 +15,13 @@ app.config["MAX_CONTENT_LENGTH"] = 160 * 1024
 def index():
     return render_template(
         "index.html", max_request_length=MAX_REQUEST_LENGTH, max_answer_length=MAX_ANSWER_LENGTH,
+        max_clarifications=MAX_CLARIFICATIONS,
     )
 
 
 @app.after_request
 def disable_analysis_caching(response):
-    if request.path in {"/api/analyse", "/api/clarify"}:
+    if request.path in {"/api/analyse", "/api/clarify", "/api/restore"}:
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -82,3 +85,18 @@ def clarify():
     except Exception:
         app.logger.error("Project clarification failed.")
         return jsonify(error="The clarification could not be recorded. Please try again."), 500
+
+
+@app.post("/api/restore")
+def restore():
+    request.max_content_length = 320 * 1024
+    payload = _project_payload()
+    if set(payload) != {"request", "history"}:
+        raise ApiInputError("Send only the original request and clarification history.")
+    try:
+        return jsonify(restore_analysis(payload["request"], payload["history"]))
+    except ClarificationError:
+        raise
+    except Exception:
+        app.logger.error("Workspace restoration failed.")
+        return jsonify(error="The workspace could not be restored. Please try again."), 500

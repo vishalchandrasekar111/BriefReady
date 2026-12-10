@@ -80,10 +80,28 @@ textarea[aria-invalid="true"] { border-color: var(--bad); }
 .gauge.below-threshold { color: var(--warn); }
 .gauge.below-threshold .gauge-fill { stroke: #a66516; }
 .gauge strong { font-size: 1.34rem; letter-spacing: -.05em; }
+.workspace-storage { border-top: 1px solid var(--line); margin-top: 17px; padding-top: 13px; }
+.workspace-storage h3 { margin-bottom: 7px; }
+.storage-option { display: flex; align-items: center; gap: 7px; min-height: 38px; margin-bottom: 2px; }
+.storage-option input { width: 17px; height: 17px; flex: 0 0 auto; accent-color: var(--accent); }
+.workspace-storage .button-group { gap: 2px 8px; }
+.workspace-storage .text-button { padding-inline: 4px; }
+.workspace-privacy p { padding-bottom: 8px; }
 .clarity-progress { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
 .clarity-progress > div { padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; text-align: center; }
 .clarity-progress dt { color: var(--muted); font-size: .75rem; }
 .clarity-progress dd { color: var(--green); font-size: .94rem; font-weight: 720; }
+.clarity-timeline { margin-top: 13px; padding: 11px; border: 1px solid var(--line); border-radius: 9px; }
+.clarity-timeline h3 { margin-bottom: 5px; }
+#timeline-chart { display: block; width: 100%; max-height: 150px; margin-block: 5px; overflow: visible; }
+#timeline-chart text { fill: var(--muted); font-size: 10px; }
+#timeline-chart circle { fill: var(--accent); stroke: var(--paper); stroke-width: 1; }
+.chart-grid { stroke: var(--line); stroke-width: 1; }
+.chart-line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; }
+.timeline-points { padding-left: 23px; max-height: 168px; overflow-y: auto; }
+.timeline-points li { padding: 5px 3px; overflow-wrap: anywhere; font-size: .82rem; }
+.timeline-points span { display: block; font-size: .78rem; }
+.timeline-points li + li { border-top: 1px solid var(--line); }
 .counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-block: 16px; }
 .count { text-align: center; padding: 8px 3px; background: var(--wash); border-radius: 8px; }
 .count dt { font-size: .75rem; font-weight: 650; }

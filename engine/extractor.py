@@ -244,16 +244,28 @@ def extract_request(text: str, source_id: str = "client_request") -> dict:
     }
 
 
-def refresh_analysis(analysis: dict, initial_percentage=None) -> dict:
+def refresh_analysis(analysis: dict, latest=None) -> dict:
     """Rebuild derived views from current verified requirements."""
     rows = analysis["requirements"]
     score = calculate_clarity_score(rows)
     current = score["overall_percentage"]
-    initial = current if initial_percentage is None else initial_percentage
+    gate = evaluate_critical_gate(rows)
+    timeline = analysis.get("clarity_timeline", [])
+    initial = timeline[0]["clarity_percentage"] if timeline else current
+    point = {
+        "entry_id": latest["id"] if latest else None,
+        "label": latest["target"]["label"] if latest else "Initial analysis",
+        "outcome": latest["outcome"] if latest else "Initial",
+        "clarity_percentage": current,
+        "gate_status": gate["status"],
+        "resolved_count": gate["resolved_count"],
+        "total_applicable": gate["total_applicable"],
+    }
     updated = {
         **analysis,
         "clarity_score": score,
-        "critical_gate": evaluate_critical_gate(rows),
+        "critical_gate": gate,
+        "clarity_timeline": [*timeline, point] if latest or not timeline else timeline,
         "clarity_progress": {
             "initial_percentage": initial,
             "current_percentage": current,

@@ -145,6 +145,7 @@ def _as_question(issue):
         "decision_id": issue["decision_id"],
         "category": issue["category"],
         "requirement_kind": issue["requirement_kind"],
+        "label": issue["label"],
         "requirement_ids": sorted(issue["requirement_ids"]),
         "question": text,
         "priority": issue["priority"],

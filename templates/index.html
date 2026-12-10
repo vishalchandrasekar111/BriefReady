@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#17352a">
     <title>BriefReady — Team Akatsuki</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <script src="{{ url_for('static', filename='script.js') }}" defer></script>
+    <script type="module" src="{{ url_for('static', filename='script.js') }}"></script>
 </head>
 <body>
     <header class="site-header">
@@ -30,7 +30,8 @@
                     <button id="load-example" class="button secondary" type="button">Load example</button>
                 </div>
                 <form id="request-form" data-endpoint="{{ url_for('analyse') }}" data-limit="{{ max_request_length }}"
-                      data-clarify-endpoint="{{ url_for('clarify') }}" data-answer-limit="{{ max_answer_length }}">
+                      data-clarify-endpoint="{{ url_for('clarify') }}" data-answer-limit="{{ max_answer_length }}"
+                      data-restore-endpoint="{{ url_for('restore') }}" data-history-limit="{{ max_clarifications }}">
                     <label for="request-text">Client message</label>
                     <textarea id="request-text" rows="8" placeholder="Paste your client’s project request here…" aria-describedby="request-count request-error"></textarea>
                     <div class="input-meta">
@@ -44,6 +45,22 @@
                     </div>
                 </form>
                 <noscript><p class="form-error">Enable JavaScript to analyse a request in this workspace.</p></noscript>
+                <section class="workspace-storage" aria-labelledby="workspace-storage-title">
+                    <h3 id="workspace-storage-title">Workspace storage</h3>
+                    <label class="storage-option">
+                        <input id="save-workspace" type="checkbox"> Save workspace locally
+                    </label>
+                    <p id="workspace-status" class="muted small" role="status">Local saving is off.</p>
+                    <div class="button-group">
+                        <button id="restore-workspace" class="text-button" type="button">Restore saved workspace</button>
+                        <button id="new-workspace" class="text-button" type="button">New workspace</button>
+                        <button id="clear-saved-workspace" class="text-button" type="button">Clear saved data</button>
+                    </div>
+                    <details class="workspace-privacy">
+                        <summary>Privacy and local saving</summary>
+                        <p class="muted small">The application server processes requests and answers and does not intentionally persist them. Optional saving stores workspace data in this browser. LocalStorage is unencrypted and may be accessible to other users of the same browser profile. Avoid entering sensitive or confidential information.</p>
+                    </details>
+                </section>
             </section>
             <section id="overview" class="panel overview-panel" aria-labelledby="overview-title">
                 <div class="section-header"><h2 id="overview-title">Analysis overview</h2></div>
@@ -71,6 +88,17 @@
                         <div><dt>Current</dt><dd id="current-clarity"></dd></div>
                         <div><dt>Change</dt><dd id="clarity-difference"></dd></div>
                     </dl>
+                    <section class="clarity-timeline" aria-labelledby="timeline-title">
+                        <h3 id="timeline-title">Clarity progression</h3>
+                        <p id="timeline-empty" class="muted small">Recorded clarifications will appear here.</p>
+                        <div id="timeline-content" hidden>
+                            <svg id="timeline-chart" viewBox="0 0 340 125" aria-hidden="true"></svg>
+                            <details id="timeline-details" open>
+                                <summary>Clarity and critical gate history</summary>
+                                <ol id="timeline-points" class="timeline-points" tabindex="0"></ol>
+                            </details>
+                        </div>
+                    </section>
                     <dl id="requirement-counts" class="counts"></dl>
                     <details id="score-details">
                         <summary>Category scoring breakdown</summary>

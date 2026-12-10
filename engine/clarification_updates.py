@@ -59,7 +59,9 @@ def _entry(value):
 def _target(analysis, decision_id):
     for question in analysis["clarifications"]["all_questions"]:
         if decision_id == question["decision_id"]:
-            return {key: question[key] for key in ("decision_id", "category", "requirement_kind", "requirement_ids")}
+            return {key: question[key] for key in (
+                "decision_id", "label", "category", "requirement_kind", "requirement_ids"
+            )}
     # A later answer can contradict an answer recorded earlier in this session.
     for item in reversed(analysis["clarification_history"]):
         if item["entry"]["decision_id"] == decision_id and item["outcome"] in {"Confirmed", "Conflict"}:
@@ -278,15 +280,22 @@ def _apply(analysis, entry):
             item["target"] = {**target, "requirement_ids": item["requirement_ids"]}
     return refresh_analysis({
         **analysis, "requirements": rows, "sources": sources, "clarification_history": [*history, item],
-    }, analysis["clarity_progress"]["initial_percentage"])
+    }, item)
+
+
+def restore_analysis(text: str, history: list) -> dict:
+    """Rebuild a workspace from the original request and recorded entries."""
+    if not isinstance(history, list) or len(history) > MAX_CLARIFICATIONS:
+        raise ClarificationError(f"Provide a history with at most {MAX_CLARIFICATIONS} entries.")
+    entries = [_entry(value) for value in history]
+    analysis = analyse_request(text)
+    for entry in entries:
+        analysis = _apply(analysis, entry)
+    return analysis
 
 
 def replay_clarifications(text: str, history: list, update: dict) -> dict:
     """Reconstruct analysis from the original request and validated update entries."""
     if not isinstance(history, list) or len(history) >= MAX_CLARIFICATIONS:
         raise ClarificationError(f"Provide a history with fewer than {MAX_CLARIFICATIONS} entries.")
-    entries = [_entry(value) for value in [*history, update]]
-    analysis = analyse_request(text)
-    for entry in entries:
-        analysis = _apply(analysis, entry)
-    return analysis
+    return restore_analysis(text, [*history, update])

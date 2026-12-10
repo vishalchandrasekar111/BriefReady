@@ -1,4 +1,4 @@
-"use strict";
+import { createWorkspaceStorage, WorkspaceDataError } from "./workspace_storage.mjs";
 
 const example = "Build a modern restaurant website with online table booking. My budget is ₹15,000. I need it ASAP.";
 const get = (id) => document.getElementById(id);
@@ -9,6 +9,10 @@ const original = get("original-request");
 const brief = get("brief-text");
 const limit = Number(form.dataset.limit);
 const answerLimit = Number(form.dataset.answerLimit);
+const storage = createWorkspaceStorage(() => window.localStorage, {
+    request: limit, answer: answerLimit, history: Number(form.dataset.historyLimit),
+});
+const saveToggle = get("save-workspace");
 const statuses = { Confirmed: "good", Unclear: "warn", Missing: "bad" };
 const priorities = { Critical: "bad", High: "warn", Normal: "neutral" };
 const categoryOrder = [
@@ -18,6 +22,8 @@ const categoryOrder = [
 let pending = null;
 let analysis = null;
 let showAllQuestions = false;
+let savingEnabled = false;
+let savedAvailable = false;
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -57,7 +63,8 @@ function resetResults() {
     brief.value = "";
     for (const id of ["score-rows", "requirement-counts", "gate-decisions", "requirement-groups",
         "question-list", "brief-sections", "checklist-items", "questions-feedback",
-        "brief-feedback", "checklist-feedback", "clarification-status", "history-list"]) {
+        "brief-feedback", "checklist-feedback", "clarification-status", "history-list",
+        "timeline-chart", "timeline-points"]) {
         get(id).replaceChildren();
     }
     get("score-details").open = false;
@@ -66,18 +73,71 @@ function resetResults() {
     get("clarifications").setAttribute("aria-busy", "false");
 }
 
-function onInput() {
+function updateRequestCount() {
     const size = [...input.value].length;
     get("request-count").textContent = `${size.toLocaleString("en-IN")} / ${limit.toLocaleString("en-IN")} characters`;
     const tooLong = size > limit;
     setError(tooLong ? `Keep the request to ${limit.toLocaleString("en-IN")} characters or fewer.` : "", tooLong);
+    return !tooLong;
+}
+
+function onInput() {
     if (pending) {
         pending.abort();
         pending = null;
     }
     if (analysis) resetResults();
     setLoading(false);
-    return !tooLong;
+    return updateRequestCount();
+}
+
+function svgNode(tag, attributes, text) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    if (text !== undefined) node.textContent = text;
+    return node;
+}
+
+function renderTimeline(points) {
+    const chart = get("timeline-chart");
+    const list = get("timeline-points");
+    const hasClarifications = points.length > 1;
+    get("timeline-empty").hidden = hasClarifications;
+    get("timeline-content").hidden = !hasClarifications;
+    chart.replaceChildren();
+    list.replaceChildren();
+    if (!hasClarifications) return;
+
+    const last = points.length - 1;
+    const x = (index) => 36 + (288 * index / last);
+    const y = (percentage) => 105 - percentage * 0.91;
+    for (const tick of [0, 50, 100]) {
+        const height = y(tick);
+        chart.append(
+            svgNode("line", { x1: 36, x2: 324, y1: height, y2: height, class: "chart-grid" }),
+            svgNode("text", { x: 30, y: height + 3, "text-anchor": "end" }, `${tick}%`),
+        );
+    }
+    chart.append(svgNode("polyline", {
+        points: points.map((point, index) => `${x(index)},${y(point.clarity_percentage)}`).join(" "),
+        class: "chart-line",
+    }));
+    const labelEvery = Math.ceil(last / 5);
+    points.forEach((point, index) => {
+        const marker = svgNode("circle", { cx: x(index), cy: y(point.clarity_percentage), r: 3.5 });
+        marker.append(svgNode("title", {}, `${point.label} · ${point.clarity_percentage}%`));
+        chart.append(marker);
+        if (index === last || index % labelEvery === 0) {
+            chart.append(svgNode("text", { x: x(index), y: 120, "text-anchor": "middle" }, index || "Start"));
+        }
+        const item = element("li");
+        const gate = point.total_applicable
+            ? `Critical gate · ${point.gate_status} · ${point.resolved_count} of ${point.total_applicable} resolved`
+            : `Critical gate · ${point.gate_status} · no applicable profile`;
+        item.append(element("strong", `${point.label} · ${point.clarity_percentage}%`),
+            element("span", index ? `${point.outcome} · ${gate}` : gate, "muted small"));
+        list.append(item);
+    });
 }
 
 function renderOverview(result) {
@@ -88,6 +148,7 @@ function renderOverview(result) {
     get("current-clarity").textContent = `${progressChange.current_percentage}%`;
     const delta = progressChange.difference_points;
     get("clarity-difference").textContent = `${delta > 0 ? "+" : ""}${delta} pp`;
+    renderTimeline(result.clarity_timeline);
     get("clarity-value").textContent = `${score.overall_percentage}%`;
     get("gauge-value").setAttribute("stroke-dasharray", `${score.overall_percentage} 100`);
     // A score just below the threshold can round up to the displayed threshold.
@@ -385,6 +446,119 @@ function render(result, preserved) {
     get("analysis-results").hidden = false;
 }
 
+function workspaceStatus(message) {
+    get("workspace-status").textContent = `Local saving is ${savingEnabled ? "on" : "off"}. ${message}`;
+}
+
+function setSaving(enabled) {
+    savingEnabled = enabled;
+    saveToggle.checked = enabled;
+}
+
+function saveWorkspace() {
+    if (!savingEnabled) return;
+    if (!input.value.trim()) {
+        workspaceStatus(savedAvailable ? "The previous saved copy is intact." : "Enter a request to save this workspace.");
+        return;
+    }
+    const current = analysis?.original_request.replace(/\r\n?/g, "\n") === input.value ? analysis : null;
+    const snapshot = {
+        request: current?.original_request ?? input.value,
+        history: current?.clarification_history.map((record) => record.entry) ?? [],
+        edited_brief: current && brief.value !== current.project_brief_text ? brief.value : null,
+        checked_ids: current?.deliverables_checklist.filter((item) => get(item.id)?.checked).map((item) => item.id) ?? [],
+    };
+    try {
+        storage.write(snapshot);
+        savedAvailable = true;
+        workspaceStatus("Workspace saved in this browser.");
+    } catch (error) {
+        const message = error instanceof WorkspaceDataError
+            ? "This draft cannot be saved until it meets the request limits."
+            : "This browser could not save the workspace. Check storage access and available space.";
+        workspaceStatus(`${message} Any previous saved copy was left intact.`);
+    }
+}
+
+function inspectSavedWorkspace() {
+    try {
+        savedAvailable = Boolean(storage.read());
+        workspaceStatus(savedAvailable ? "A saved workspace is available to restore." : "No workspace is saved.");
+    } catch (error) {
+        savedAvailable = error instanceof WorkspaceDataError;
+        workspaceStatus(savedAvailable ? error.message : "Browser storage is unavailable.");
+    }
+}
+
+function clearSavedWorkspace(message) {
+    setSaving(false);
+    try {
+        storage.clear();
+        savedAvailable = false;
+        workspaceStatus(message);
+    } catch {
+        workspaceStatus("The browser did not allow saved data to be removed. Try again or clear this site’s data in browser settings.");
+    }
+}
+
+async function restoreWorkspace() {
+    if (pending) {
+        workspaceStatus("Wait for the current request to finish before restoring.");
+        return;
+    }
+    let saved;
+    try {
+        saved = storage.read();
+        savedAvailable = Boolean(saved);
+    } catch (error) {
+        workspaceStatus(error instanceof WorkspaceDataError ? error.message : "Browser storage is unavailable.");
+        return;
+    }
+    if (!saved) {
+        workspaceStatus("No workspace is saved.");
+        return;
+    }
+    if ((input.value || analysis) && !window.confirm("Replace the current workspace with the saved copy?")) return;
+    const controller = new AbortController();
+    pending = controller;
+    get("restore-workspace").disabled = true;
+    workspaceStatus("Restoring the saved workspace…");
+    setLoading(true, "Recalculating the saved analysis…");
+    try {
+        const response = await fetch(form.dataset.restoreEndpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ request: saved.request, history: saved.history }),
+            signal: controller.signal,
+        });
+        const result = await response.json();
+        if (pending !== controller) return;
+        if (!response.ok) {
+            setSaving(false);
+            workspaceStatus(`${result.error ?? "The saved workspace could not be restored."} The saved copy was kept.`);
+            setLoading(false);
+            return;
+        }
+        resetResults();
+        input.value = saved.request;
+        updateRequestCount();
+        render(result, { checked: new Set(saved.checked_ids), brief: saved.edited_brief ?? undefined });
+        if (saved.edited_brief !== null) {
+            get("brief-feedback").textContent = "Your saved edits were restored. Reset to generated brief to load the recalculated text.";
+        }
+        workspaceStatus("Workspace restored and recalculated.");
+        setLoading(false, "Workspace restored.");
+    } catch {
+        if (pending !== controller) return;
+        setSaving(false);
+        workspaceStatus("The workspace could not be restored. Try again when the server is available. The saved copy was kept.");
+        setLoading(false);
+    } finally {
+        if (pending === controller) pending = null;
+        get("restore-workspace").disabled = false;
+    }
+}
+
 function setClarificationLoading(loading) {
     get("clarifications").setAttribute("aria-busy", String(loading));
     for (const button of document.querySelectorAll("[data-clarification-submit]")) button.disabled = loading;
@@ -427,6 +601,7 @@ async function applyClarification(update, showError) {
         const record = result.clarification_history.at(-1);
         status.textContent = record.reason;
         status.focus({ preventScroll: true });
+        saveWorkspace();
     } catch {
         if (pending !== controller) return;
         status.textContent = "";
@@ -470,6 +645,7 @@ form.addEventListener("submit", async (event) => {
             return;
         }
         render(result);
+        saveWorkspace();
         setLoading(false, "Analysis complete.");
     } catch {
         if (pending !== controller) return;
@@ -487,9 +663,54 @@ function replaceInput(value) {
     input.focus();
 }
 
-input.addEventListener("input", onInput);
-get("load-example").addEventListener("click", () => replaceInput(example));
-get("clear-input").addEventListener("click", () => replaceInput(""));
+input.addEventListener("input", () => {
+    onInput();
+    saveWorkspace();
+});
+get("load-example").addEventListener("click", () => {
+    if (input.value === example) {
+        input.focus();
+        return;
+    }
+    if (input.value && !window.confirm("Replace the current request and analysis with the example?")) return;
+    replaceInput(example);
+    saveWorkspace();
+});
+get("clear-input").addEventListener("click", () => {
+    if ((input.value || analysis) && !window.confirm("Clear the current request and analysis? Any saved copy will be kept.")) return;
+    replaceInput("");
+    if (savedAvailable) workspaceStatus("The cleared workspace still has a saved copy in this browser.");
+});
+saveToggle.addEventListener("change", () => {
+    const enable = saveToggle.checked;
+    if (enable) {
+        if (savedAvailable && !window.confirm("Allow this session to replace the previously saved workspace?")) {
+            setSaving(false);
+            return;
+        }
+        setSaving(true);
+        saveWorkspace();
+        return;
+    }
+    if (savedAvailable && !window.confirm("Turn off local saving and remove the saved copy?")) {
+        setSaving(true);
+        return;
+    }
+    clearSavedWorkspace("Any saved copy was removed. Your current work is still open.");
+});
+get("restore-workspace").addEventListener("click", restoreWorkspace);
+get("clear-saved-workspace").addEventListener("click", () => {
+    if (window.confirm("Remove BriefReady’s saved workspace from this browser?")) {
+        clearSavedWorkspace("Saved data was cleared. Your current work is still open.");
+    }
+});
+get("new-workspace").addEventListener("click", () => {
+    if (!window.confirm("Start a new workspace? This clears the current work and BriefReady’s saved copy.")) return;
+    replaceInput("");
+    clearSavedWorkspace("New workspace started.");
+});
+brief.addEventListener("input", saveWorkspace);
+get("checklist-items").addEventListener("change", saveWorkspace);
 get("clear-highlight").addEventListener("click", () => {
     clearHighlight();
     original.focus();
@@ -504,6 +725,7 @@ get("reset-brief").addEventListener("click", () => {
         && !window.confirm("Replace your edited brief with the generated brief?")) return;
     brief.value = analysis.project_brief_text;
     get("brief-feedback").textContent = "Generated brief restored.";
+    saveWorkspace();
 });
 
 async function copyText(text, feedbackId, label) {
@@ -553,3 +775,4 @@ get("copy-checklist").addEventListener("click", () => {
 });
 
 onInput();
+inspectSavedWorkspace();
