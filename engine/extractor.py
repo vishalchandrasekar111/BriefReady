@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from .classifier import classify
+from .evidence import verify_requirement
 
 
 _LIBRARY = json.loads(
@@ -220,9 +221,10 @@ def analyse_request(text: str, source_id: str = "client_request") -> dict:
 
     for number, requirement in enumerate(requirements, start=1):
         requirement["id"] = f"req-{number:03d}"
+    sources = {source_id: text}
     return {
         "source_id": source_id,
         "original_request": text,
-        "requirements": requirements,
+        "requirements": [verify_requirement(requirement, sources) for requirement in requirements],
         "manual_review": review,
     }
