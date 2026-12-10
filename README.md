@@ -12,10 +12,13 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m flask --app app run
 ```
 
-Open [the local homepage](http://127.0.0.1:5000/). It displays the team heading and a message confirming that JavaScript ran.
+Open [BriefReady locally](http://127.0.0.1:5000/) and use **Load example** to try the complete analysis and clarification workflow.
 
-## Smoke test
+## Tests
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest
+node --test tests/test_workspace_storage.mjs
 ```
+
+See the [Round 2 testing report](docs/testing_report.md) and [independent browser checklist](docs/manual_test_checklist.md).

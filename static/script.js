@@ -1,4 +1,4 @@
-import { createWorkspaceStorage, WorkspaceDataError } from "./workspace_storage.mjs";
+import { createWorkspaceStorage, hasWorkspaceEdits, WorkspaceDataError } from "./workspace_storage.mjs";
 
 const example = "Build a modern restaurant website with online table booking. My budget is ₹15,000. I need it ASAP.";
 const get = (id) => document.getElementById(id);
@@ -89,6 +89,14 @@ function onInput() {
     if (analysis) resetResults();
     setLoading(false);
     return updateRequestCount();
+}
+
+function confirmAnalysisReplacement() {
+    if (!analysis) return true;
+    const anyChecked = analysis.deliverables_checklist.some((item) => get(item.id)?.checked);
+    if (!hasWorkspaceEdits(analysis, brief.value, anyChecked)) return true;
+    const savedNotice = savingEnabled ? " Local saving can replace the saved copy." : "";
+    return window.confirm(`Replacing this analysis discards its current clarification history, brief edits and checklist selections.${savedNotice} Continue?`);
 }
 
 function svgNode(tag, attributes, text) {
@@ -616,6 +624,7 @@ async function applyClarification(update, showError) {
 
 form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (!confirmAnalysisReplacement()) return;
     if (!onInput()) {
         input.focus();
         return;
@@ -664,6 +673,11 @@ function replaceInput(value) {
 }
 
 input.addEventListener("input", () => {
+    if (!confirmAnalysisReplacement()) {
+        input.value = analysis.original_request;
+        updateRequestCount();
+        return;
+    }
     onInput();
     saveWorkspace();
 });

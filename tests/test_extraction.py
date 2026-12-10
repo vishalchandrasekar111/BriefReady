@@ -154,3 +154,21 @@ def test_non_string_text_is_invalid(text):
 def test_blank_source_identifier_is_invalid():
     with pytest.raises(ValueError):
         analyse_request("Build a website.", " ")
+
+
+def test_numeric_lists_keep_the_whole_currency_amount_and_do_not_invent_a_budget():
+    numbers = ",".join(["1"] * 4500)
+    result = analyse_request(numbers + ". Budget: 1,15,000 INR.")
+    budget = next(row for row in result["requirements"] if row["category"] == "Budget")
+    assert budget["quotation"] == "1,15,000 INR"
+    assert result["manual_review"][0]["quotation"] == numbers
+
+
+def test_long_coordinated_list_keeps_the_first_cue_and_deduplicates_scoring():
+    request_text = "Maybe add " + " and ".join(["online payments"] * 120) + " or a contact form, possibly."
+    result = analyse_request(request_text)
+    features = [row for row in result["requirements"] if row["category"] == "Functional requirements"]
+    assert len(features) == 121
+    assert all(row["status"] == "Unclear" and row["start"] == 0 for row in features)
+    assert features[-1]["quotation"] == request_text[:-1]
+    assert len(result["clarity_score"]["categories"]["Functional requirements"]["decisions"]) == 2

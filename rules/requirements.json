@@ -156,7 +156,7 @@
     {
       "id": "budget",
       "decision": "budget",
-      "pattern": "(?:US\\$|CA\\$|AU\\$|S\\$|[$€£₹¥]|\\b(?:INR|USD|EUR|GBP|CAD|AUD|SGD|AED|JPY|Rs\\.?)(?!\\w))\\s*[0-9]+(?:[,.][0-9]+)*(?:\\s*(?:k|lakh|crore|million)\\b)?|\\b[0-9]+(?:[,.][0-9]+)*(?:\\s*(?:k|lakh|crore|million)\\b)?\\s*(?:US\\$|CA\\$|AU\\$|S\\$|[$€£₹¥]|\\b(?:INR|USD|EUR|GBP|CAD|AUD|SGD|AED|JPY|Rs\\.?)(?!\\w))|\\bbudget\\s*(?:is|of|:)?\\s*(?:TBD|undecided|unknown|flexible|negotiable)\\b"
+      "pattern": "(?:US\\$|CA\\$|AU\\$|S\\$|[$€£₹¥]|\\b(?:INR|USD|EUR|GBP|CAD|AUD|SGD|AED|JPY|Rs\\.?)(?!\\w))\\s*[0-9]+(?:[,.][0-9]+)*(?:\\s*(?:k|lakh|crore|million)\\b)?|(?<![0-9][,.])\\b[0-9]+(?:[,.][0-9]+)*(?:\\s*(?:k|lakh|crore|million)\\b)?\\s*(?:US\\$|CA\\$|AU\\$|S\\$|[$€£₹¥]|\\b(?:INR|USD|EUR|GBP|CAD|AUD|SGD|AED|JPY|Rs\\.?)(?!\\w))|\\bbudget\\s*(?:is|of|:)?\\s*(?:TBD|undecided|unknown|flexible|negotiable)\\b"
     },
     {
       "id": "deadline",

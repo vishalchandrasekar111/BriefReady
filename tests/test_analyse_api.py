@@ -59,6 +59,16 @@ def test_invalid_json(client):
     assert response.get_json()["error"]
 
 
+@pytest.mark.parametrize("endpoint", ["/api/analyse", "/api/clarify", "/api/restore"])
+def test_excessive_json_nesting_returns_safe_client_error(client, endpoint, caplog):
+    data = '{"request":' + "[" * 1200 + "0" + "]" * 1200 + "}"
+    response = client.post(endpoint, data=data, content_type="application/json")
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "The JSON request is nested too deeply."}
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "Traceback" not in caplog.text
+
+
 def test_invalid_content_type(client):
     response = client.post("/api/analyse", data=RESTAURANT, content_type="text/plain")
     assert response.status_code == 415

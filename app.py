@@ -20,7 +20,13 @@ def index():
 
 
 @app.after_request
-def disable_analysis_caching(response):
+def set_response_headers(response):
+    if response.mimetype == "text/html":
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; object-src 'none'; base-uri 'none'; "
+            "frame-ancestors 'none'; form-action 'self'"
+        )
+    response.headers["X-Content-Type-Options"] = "nosniff"
     if request.path in {"/api/analyse", "/api/clarify", "/api/restore"}:
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -50,7 +56,10 @@ def invalid_clarification(error):
 def _project_payload():
     if not request.is_json:
         raise ApiInputError("Send a JSON object containing a project request.", 415)
-    payload = request.get_json(silent=True)
+    try:
+        payload = request.get_json(silent=True)
+    except RecursionError:
+        raise ApiInputError("The JSON request is nested too deeply.") from None
     if not isinstance(payload, dict):
         raise ApiInputError("Send a valid JSON object containing a project request.")
     text = payload.get("request")

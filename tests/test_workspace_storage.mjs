@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createWorkspaceStorage, WORKSPACE_KEY, WorkspaceDataError } from "../static/workspace_storage.mjs";
+import { createWorkspaceStorage, hasWorkspaceEdits, WORKSPACE_KEY, WorkspaceDataError } from "../static/workspace_storage.mjs";
 
 const limits = { request: 100, answer: 30, history: 2 };
 const itemId = "deliverable-13be9bb38153c6aa";
@@ -86,4 +86,13 @@ test("clear removes only BriefReady's workspace key", () => {
     storage.clear();
     assert.equal(storage.read(), null);
     assert.equal(map.get("another-feature"), "leave it alone");
+});
+
+test("replacing a request needs confirmation when it would discard work", () => {
+    const analysis = { project_brief_text: "Generated brief", clarification_history: [] };
+    assert.equal(hasWorkspaceEdits(null, "", false), false);
+    assert.equal(hasWorkspaceEdits(analysis, "Generated brief", false), false);
+    assert.equal(hasWorkspaceEdits(analysis, "Edited brief", false), true);
+    assert.equal(hasWorkspaceEdits(analysis, "Generated brief", true), true);
+    assert.equal(hasWorkspaceEdits({ ...analysis, clarification_history: [{}] }, "Generated brief", false), true);
 });

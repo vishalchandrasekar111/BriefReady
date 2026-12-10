@@ -3,6 +3,11 @@ const SCHEMA_VERSION = 1;
 
 export class WorkspaceDataError extends Error {}
 
+export function hasWorkspaceEdits(analysis, briefText, anyChecked) {
+    return Boolean(analysis && (analysis.clarification_history.length
+        || briefText !== analysis.project_brief_text || anyChecked));
+}
+
 function isObject(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
 }

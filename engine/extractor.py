@@ -32,14 +32,26 @@ _BOUNDARY = re.compile(
     r"perhaps|no|not|without|exclude|include|add|omit)\b)",
     re.IGNORECASE,
 )
-_CONTINUATION = re.compile(r"\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)\s*", re.IGNORECASE)
+_CONTINUATION = re.compile(
+    r"\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)(?:(?:a|an|the)\s+)?\s*",
+    re.IGNORECASE,
+)
 _TRAILING_HEDGE = re.compile(
     r"\s*[,(-]?\s*(?:maybe|possibly|if possible|if needed)\b",
     re.IGNORECASE,
 )
 _BUDGET_CONTEXT = re.compile(
-    r"\b(?:budget|spend|afford|allocated|cost|pay)\b", re.IGNORECASE
+    r"\b(?:budget|project cost|spend|afford|allocated|"
+    r"(?:I|we|(?:the\s+)?client)\s+(?:(?:will|can|could|would)\s+)?pay)\b",
+    re.IGNORECASE,
 )
+_USER_ACTIVITY = re.compile(
+    r"\b(?:customers?|users?|guests?|staff|admins?|visitors?)\s+"
+    r"(?:(?:can|will|must|should|may)\s+)?"
+    r"(?:pay|book|cancel|confirm|approve|receive|wait|respond|register|spend)s?\b",
+    re.IGNORECASE,
+)
+_PROJECT_DELIVERY = re.compile(r"\b(?:deadline|deliver(?:ed|y)?|launch|ship|go live)\b", re.IGNORECASE)
 _MONEY_ONLY = re.compile(r"^[\s:–-]*$")
 _SINGLE_DECISIONS = {"budget", "deadline"}
 
@@ -97,9 +109,18 @@ def _feature_key(wording):
 
 def _budget_match(match):
     clause = match.string
+    prefix = clause[:match.start()]
+    if _USER_ACTIVITY.search(prefix) and not re.search(r"\b(?:budget|project cost)\b", prefix, re.IGNORECASE):
+        return False
     return (
         _BUDGET_CONTEXT.search(clause[:match.end()])
         or _MONEY_ONLY.fullmatch(clause[:match.start()] + clause[match.end():])
+    )
+
+
+def _deadline_match(match):
+    return not _USER_ACTIVITY.search(match.string[:match.start()]) or bool(
+        _PROJECT_DELIVERY.search(match.string[:match.end()])
     )
 
 
@@ -142,18 +163,23 @@ def extract_request(text: str, source_id: str = "client_request") -> dict:
             (match, rule)
             for match, rule in _matches(clause)
             if rule["decision"] != "budget" or _budget_match(match)
+            if rule["decision"] != "deadline" or _deadline_match(match)
         ]
         previous_end = 0
         context_start = 0
-        list_start = 0
+        list_cues = {}
         question = bool(_CONTEXT["question"].search(clause))
         for index, (match, rule) in enumerate(matches):
             start, end = match.span()
             following_start = matches[index + 1][0].start() if index + 1 < len(matches) else len(clause)
-            if not _CONTINUATION.fullmatch(clause[context_start:start]):
-                list_start = context_start
-            window = clause[list_start:end]
-            cues = _local_cues(window)
+            cues = {
+                name: context_start + cue.start()
+                for name, cue in _local_cues(clause[context_start:end]).items()
+            }
+            # Reuse the first cue positions for coordinated items without rescanning the list.
+            if _CONTINUATION.fullmatch(clause[context_start:start]):
+                cues.update(list_cues)
+            list_cues = cues.copy()
             # A design adjective before a project type is a separate decision.
             if rule["decision"] == "objective":
                 cues.pop("vagueness", None)
@@ -163,17 +189,12 @@ def extract_request(text: str, source_id: str = "client_request") -> dict:
             trailing_cue = _TRAILING_HEDGE.match(suffix)
             # A trailing hedge belongs to this match only at the end of a clause.
             if trailing_cue and index == len(matches) - 1:
-                cues["uncertainty"] = trailing_cue
+                cues.setdefault("uncertainty", end)
                 end += trailing_cue.end()
 
             exclusion = "negation" in cues
             status, reason = classify(set(cues), exclusion)
-            prefix_starts = [
-                list_start + cues[name].start()
-                for name in ("negation", "uncertainty")
-                if name in cues and cues[name] is not trailing_cue
-            ]
-            evidence_start = min([start, *prefix_starts])
+            evidence_start = min(start, cues.get("negation", start), cues.get("uncertainty", start))
             evidence_end = end
             if question and re.fullmatch(r"\s*\?", clause[end:]):
                 evidence_end = len(clause)
