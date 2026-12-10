@@ -8,7 +8,7 @@ from engine.extractor import analyse_request
 
 app = Flask(__name__)
 MAX_REQUEST_LENGTH = 10_000
-app.config["MAX_CONTENT_LENGTH"] = 160 * 1024
+app.config.update(DEBUG=False, MAX_CONTENT_LENGTH=160 * 1024)
 
 
 @app.get("/")
@@ -19,6 +19,11 @@ def index():
     )
 
 
+@app.get("/health")
+def health():
+    return jsonify(status="ok")
+
+
 @app.after_request
 def set_response_headers(response):
     if response.mimetype == "text/html":
@@ -27,7 +32,7 @@ def set_response_headers(response):
             "frame-ancestors 'none'; form-action 'self'"
         )
     response.headers["X-Content-Type-Options"] = "nosniff"
-    if request.path in {"/api/analyse", "/api/clarify", "/api/restore"}:
+    if request.path in {"/api/analyse", "/api/clarify", "/api/restore", "/health"}:
         response.headers["Cache-Control"] = "no-store"
     return response
 
