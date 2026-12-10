@@ -36,10 +36,11 @@ def _confirmed(row):
     )
 
 
-def _issue(decision_id, category, label, priority, reason, template, related_ids=()):
+def _issue(decision_id, category, label, priority, reason, template, related_ids=(), *, kind=None):
     return {
         "decision_id": decision_id,
         "category": category,
+        "requirement_kind": kind,
         "label": label,
         "priority": priority,
         "reason": reason,
@@ -59,13 +60,13 @@ def _critical_issues(gate):
         kind = _GATE_RULES[key]["kind"]
         issues[key] = _issue(
             key, _CATEGORIES[kind], item["label"], "Critical", item["reason"],
-            key, item["supporting_requirement_ids"],
+            key, item["supporting_requirement_ids"], kind=kind,
         )
         matched[kind] = key
     if gate["requires_manual_review"]:
         issues["project_type"] = _issue(
             "project_type", "Project objective", "Project type", "Critical",
-            gate["recommendation"], "project_type",
+            gate["recommendation"], "project_type", kind="objective",
         )
         matched["objective"] = "project_type"
     return issues, matched
@@ -74,7 +75,7 @@ def _critical_issues(gate):
 def _conflicts(analysis, matched):
     """Identify which individual statements cannot be presented as confirmed."""
     rows = analysis["requirements"]
-    conflicts = set()
+    conflicts = {row["id"] for row in rows if row.get("conflicting")}
     for category, score in analysis["clarity_score"]["categories"].items():
         for decision in score["decisions"]:
             if not decision["conflicting"]:
@@ -118,11 +119,13 @@ def _add_requirement_issues(rows, issues, matched, conflicts):
             continue
         kind = _kind(row)
         key = matched.get(kind) or row.get("decision_id") or f"{kind}:{_normalise(row['description'])}"
+        if len(key) > 256:
+            key = "decision-" + sha256(key.encode("utf-8", errors="surrogatepass")).hexdigest()[:24]
         if key not in issues:
             template = _TEMPLATE_BY_KIND.get(kind, "feature" if kind == "features" else None)
             issues[key] = _issue(
                 key, row["category"], row["description"], "High" if row["category"] in _HIGH else "Normal",
-                _reason(row, conflicts), template,
+                _reason(row, conflicts), template, kind=kind,
             )
         issue = issues[key]
         issue["requirement_ids"].add(row["id"])
@@ -140,6 +143,8 @@ def _as_question(issue):
     return {
         "id": "question-" + sha256(issue["decision_id"].encode("utf-8", errors="surrogatepass")).hexdigest()[:16],
         "decision_id": issue["decision_id"],
+        "category": issue["category"],
+        "requirement_kind": issue["requirement_kind"],
         "requirement_ids": sorted(issue["requirement_ids"]),
         "question": text,
         "priority": issue["priority"],

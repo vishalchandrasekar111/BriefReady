@@ -80,6 +80,10 @@ textarea[aria-invalid="true"] { border-color: var(--bad); }
 .gauge.below-threshold { color: var(--warn); }
 .gauge.below-threshold .gauge-fill { stroke: #a66516; }
 .gauge strong { font-size: 1.34rem; letter-spacing: -.05em; }
+.clarity-progress { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+.clarity-progress > div { padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; text-align: center; }
+.clarity-progress dt { color: var(--muted); font-size: .75rem; }
+.clarity-progress dd { color: var(--green); font-size: .94rem; font-weight: 720; }
 .counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-block: 16px; }
 .count { text-align: center; padding: 8px 3px; background: var(--wash); border-radius: 8px; }
 .count dt { font-size: .75rem; font-weight: 650; }
@@ -131,6 +135,16 @@ mark { color: #3d2c06; background: #ffdf89; border-radius: 2px; }
 .suggestions { padding-left: 18px; margin-top: 7px; }
 .suggestions li { margin-top: 4px; }
 .suggestions strong { color: var(--green); font-size: .82rem; }
+.use-suggestion { margin-left: 3px; text-decoration: underline; text-underline-offset: 3px; }
+.answer-editor { margin-top: 8px; }
+.answer-editor summary { width: fit-content; }
+.answer-form { padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--wash); }
+.answer-form textarea { min-height: 82px; margin-top: 5px; }
+.answer-form .approval-label { display: flex; align-items: center; gap: 7px; min-height: 40px; }
+.approval-label input { width: 17px; height: 17px; flex: 0 0 auto; accent-color: var(--accent); }
+.clarification-history { border-top: 1px solid var(--line); margin-top: 17px; padding-top: 14px; }
+.clarification-history h4 { margin: 4px 0; }
+.clarification-history .quotation { margin-top: 5px; }
 #toggle-questions { margin-top: 10px; }
 .feedback { font-size: .875rem; color: var(--good); }
 .feedback:not(:empty) { margin-bottom: 8px; }

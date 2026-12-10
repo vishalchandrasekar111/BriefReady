@@ -1,0 +1,292 @@
+"""Replay explicitly attributed answers against server-derived decisions."""
+
+import re
+from datetime import date
+from hashlib import sha256
+
+from .clarification import _GATE_RULES, _confirmed, _kind, _normalise
+from .critical_gate import _CONTENT_ALIASES, _conflicting_owners
+from .evidence import verify_requirement
+from .extractor import _local_cues, analyse_request, extract_request, refresh_analysis
+
+
+MAX_ANSWER_LENGTH = 600
+MAX_CLARIFICATIONS = 20
+_PAGE_COUNT = re.compile(r"(?:\d+|one|two|three|four|five)\s+pages?", re.IGNORECASE)
+_BARE_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_BARE_DURATION = re.compile(r"(?:[1-9]\d*|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:business\s+)?(?:days?|weeks?|months?)\.?", re.I)
+_CONTENT_OPTION = re.compile(
+    r"(?:the client supplies and approves the content|"
+    r"the developer drafts the content for client approval)\.?",
+    re.IGNORECASE,
+)
+_HOSTING_OPTION = re.compile(r"the client provides an existing hosting account\.?", re.IGNORECASE)
+_BOOKING_MODES = {
+    "staff approval": re.compile(r"\b(?:staff|admins?)\s+(?:review and )?(?:approve|confirm)\b|\bmanually approved\b", re.I),
+    "automatic confirmation": re.compile(r"\b(?:automatically confirmed|confirmed automatically|automatic confirmation)\b", re.I),
+}
+_DESIGN_SPECIFICS = re.compile(
+    r"#[0-9a-f]{6}\b|\b(?:navy|teal|green|black|white|blue|cream|red|orange)\s+"
+    r"(?:background|text|palette|header)\b|\b(?:serif|sans[- ]serif|monospace)\s+"
+    r"(?:font|typeface|headings?)\b", re.IGNORECASE,
+)
+_PAYMENT_PROVIDER = re.compile(r"(?:Stripe|Razorpay|PayPal|Square)\.?", re.I)
+
+
+class ClarificationError(ValueError):
+    """A user-correctable error in a clarification entry."""
+
+
+def _entry(value):
+    if not isinstance(value, dict):
+        raise ClarificationError("Each clarification must be an object.")
+    action = value.get("action")
+    decision_id = value.get("decision_id")
+    if not isinstance(decision_id, str) or not decision_id.strip() or len(decision_id) > 256:
+        raise ClarificationError("Provide a valid clarification decision ID.")
+    if action == "defer" and set(value) == {"decision_id", "action"}:
+        return value.copy()
+    if action != "answer" or set(value) != {"action", "decision_id", "answer", "client_approved"}:
+        raise ClarificationError("Provide an answer with explicit client approval, or defer the decision.")
+    answer = value["answer"]
+    if not isinstance(answer, str) or not answer.strip() or len(answer) > MAX_ANSWER_LENGTH:
+        raise ClarificationError(f"Enter a client answer of 1 to {MAX_ANSWER_LENGTH} characters.")
+    if value["client_approved"] is not True:
+        raise ClarificationError("Confirm that the client provided or approved the answer.")
+    return value.copy()
+
+
+def _target(analysis, decision_id):
+    for question in analysis["clarifications"]["all_questions"]:
+        if decision_id == question["decision_id"]:
+            return {key: question[key] for key in ("decision_id", "category", "requirement_kind", "requirement_ids")}
+    # A later answer can contradict an answer recorded earlier in this session.
+    for item in reversed(analysis["clarification_history"]):
+        if item["entry"]["decision_id"] == decision_id and item["outcome"] in {"Confirmed", "Conflict"}:
+            return item["target"]
+    raise ClarificationError("This decision is not open for clarification in the current analysis.")
+
+
+def _matched_answer(answer, target, related):
+    """Match one bounded answer against the selected decision's vocabulary."""
+    kind = target["requirement_kind"]
+    cues = _local_cues(answer)
+    if not kind or "uncertainty" in cues or "vagueness" in cues or "?" in answer:
+        return None
+    text = answer.strip()
+    probe = text
+    if kind == "deadline":
+        for value in _BARE_ISO_DATE.findall(text):
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                return None
+        probe = f"Within {text}" if _BARE_DURATION.fullmatch(text) else f"Deadline: {text}"
+    if kind == "design" and _DESIGN_SPECIFICS.search(text) and "negation" not in cues:
+        return {"description": text, "polarity": "inclusion"}
+    if kind == "content" and _CONTENT_OPTION.fullmatch(text):
+        return {"description": text, "polarity": "inclusion", "rule_id": "content"}
+    if kind == "hosting" and _HOSTING_OPTION.fullmatch(text):
+        return {"description": text, "polarity": "inclusion", "rule_id": "hosting"}
+    if kind == "payment_provider" and _PAYMENT_PROVIDER.fullmatch(text):
+        return {"description": text, "polarity": "inclusion", "rule_id": "payment_provider",
+                "decision_value": text.rstrip(".")}
+    modes = [mode for mode, pattern in _BOOKING_MODES.items() if pattern.search(text)] if kind == "booking_workflow" else []
+    if len(modes) > 1:
+        return None
+    if modes and "negation" not in cues and re.search(r"\b(?:bookings?|reservations?)\b", text, re.I):
+        return {"description": text, "polarity": "inclusion", "rule_id": "booking_workflow", "decision_value": modes[0]}
+
+    matches = [row for row in extract_request(probe)["requirements"] if _kind(row) == kind and row["status"] != "Missing"]
+    if kind == "features":
+        feature_ids = {
+            row["decision_id"] for row in related
+            if row.get("decision_id", "").startswith("feature:") and row["status"] != "Confirmed"
+        }
+        if target["decision_id"].startswith("feature:"):
+            feature_ids.add(target["decision_id"])
+        if feature_ids:
+            matches = [row for row in matches if row.get("decision_id") in feature_ids]
+    if not matches or not all(_confirmed(row) for row in matches):
+        return None
+    if kind == "pages" and any(_PAGE_COUNT.fullmatch(row["description"]) for row in matches):
+        return None
+    if len({row["polarity"] for row in matches}) != 1:
+        return None
+    descriptions = list(dict.fromkeys(row["description"] for row in matches))
+    if len(descriptions) > 1 and kind not in {"pages", "deliverables"}:
+        return None
+    first = matches[0]
+    return {
+        **{key: first[key] for key in ("rule_id", "project_type", "decision_id", "decision_value", "polarity") if key in first},
+        "description": ", ".join(descriptions),
+    }
+
+
+def _related_rows(rows, target):
+    kind = target["requirement_kind"]
+    key = target["decision_id"]
+    return [
+        row for row in rows
+        if _kind(row) == kind and (row["id"] in target["requirement_ids"] or row.get("clarification_decision_id") == key)
+    ]
+
+
+def _same_feature(row, candidate, kind):
+    return kind != "features" or row.get("decision_id") == candidate.get("decision_id")
+
+
+def _content_asset(row):
+    pattern = _GATE_RULES["content_responsibility"]["subject_pattern"]
+    match = re.search(pattern, _normalise(row["description"]))
+    asset = match["subject"] if match else "content"
+    return _CONTENT_ALIASES.get(asset, asset)
+
+
+def _same_component(row, candidate, kind):
+    if kind == "content":
+        return _content_asset(row) == _content_asset(candidate)
+    if kind in {"pages", "deliverables"}:
+        selected = {_normalise(part).replace("home page", "homepage")
+                    for part in candidate["description"].split(", ")}
+        existing = {_normalise(part).replace("home page", "homepage")
+                    for part in row["description"].split(", ")}
+        return existing <= selected
+    return _same_feature(row, candidate, kind)
+
+
+def _contradicts(row, candidate, kind):
+    if not _same_feature(row, candidate, kind):
+        return False
+    if row.get("conflicting") or "both an inclusion and an exclusion" in row.get("reason", ""):
+        return True
+    if not _confirmed(row):
+        return False
+    if kind == "content":
+        return _conflicting_owners([row, candidate], _GATE_RULES["content_responsibility"])
+    old = _normalise(row.get("decision_value") or row["description"])
+    new = _normalise(candidate.get("decision_value") or candidate["description"])
+    if kind == "objective" and row["polarity"] == candidate["polarity"]:
+        return row.get("project_type") != candidate.get("project_type")
+    if row["polarity"] != candidate["polarity"]:
+        return old == new or kind in {"features", "deadline", "budget", "booking_workflow", "payment_provider"}
+    compare_values = kind in {"deadline", "budget", "booking_workflow", "payment_provider"}
+    return old != new and (compare_values or bool(row.get("client_confirmation")) and kind != "features")
+
+
+def _snapshot(row):
+    fields = ("id", "description", "status", "polarity", "source_id", "quotation", "start",
+              "end", "evidence_verification", "client_confirmation")
+    return {key: row[key] for key in fields if key in row}
+
+
+def _update_rows(rows, target, candidate):
+    kind = target["requirement_kind"]
+    related = _related_rows(rows, target)
+    conflicts = [row for row in related if _contradicts(row, candidate, kind)]
+    if conflicts:
+        conflict_ids = {row["id"] for row in conflicts}
+        conflicting_keys = {row["decision_id"] for row in conflicts if row.get("decision_id")}
+        conflict_ids.update(row["id"] for row in related if row.get("decision_id") in conflicting_keys)
+        return [
+            {**row, "status": "Unclear", "classification_status": "Unclear", "conflicting": True,
+             "reason": "Recorded client answers contradict an existing requirement; review both sources."}
+            if row["id"] in conflict_ids else row for row in rows
+        ], conflict_ids
+
+    replacements = [
+        row for row in related if (
+            _same_component(row, candidate, kind)
+            or row["status"] == "Missing" and candidate["polarity"] == "inclusion"
+        ) and (
+            row["status"] != "Confirmed"
+            or row.get("clarification_decision_id") == target["decision_id"]
+            or kind == "objective" and row.get("project_type") == candidate.get("project_type")
+            or _normalise(row["description"]) == _normalise(candidate["description"])
+            and row["polarity"] == candidate["polarity"]
+        )
+    ]
+    if not replacements:
+        return [*rows, candidate], set()
+    # Other named features and pages are independent, even when one gate lists them together.
+    if kind in {"features", "pages", "content", "deliverables"}:
+        replacements = replacements[:1]
+    primary = replacements[0]
+    replaced_ids = {row["id"] for row in replacements}
+    candidate["id"] = primary["id"]
+    candidate["previous_evidence"] = [
+        proof for row in replacements for proof in (*row.get("previous_evidence", []), _snapshot(row))
+    ]
+    return [
+        candidate if row["id"] == primary["id"] else row
+        for row in rows if row["id"] not in replaced_ids or row["id"] == primary["id"]
+    ], set()
+
+
+def _apply(analysis, entry):
+    target = _target(analysis, entry["decision_id"])
+    rows = analysis["requirements"]
+    history = analysis["clarification_history"]
+    sources = dict(analysis["sources"])
+    index = len(history) + 1
+    item = {
+        "id": f"clarification-{index:03d}", "entry": entry, "target": target,
+        "outcome": "Deferred", "reason": "To be confirmed. The analysis was left unchanged.",
+        "evidence": None, "requirement_ids": target["requirement_ids"],
+    }
+    if entry["action"] == "answer":
+        source_id = f"client-answer-{index:03d}"
+        answer = entry["answer"]
+        sources[source_id] = answer
+        source = {"source_id": source_id, "quotation": answer, "start": 0, "end": len(answer)}
+        match = _matched_answer(answer, target, _related_rows(rows, target))
+        proof = verify_requirement({**source, "status": "Confirmed" if match else "Unclear"}, sources)
+        item.update(
+            evidence={**source, "evidence_verification": proof["evidence_verification"]},
+            outcome="Unclear", reason="Relevance or specificity could not be verified by the rules. Review the answer manually.",
+            attribution="Recorded by the user as provided or approved by the client.",
+        )
+        if match:
+            key = target["decision_id"]
+            kind = target["requirement_kind"]
+            detail = ""
+            if kind == "features":
+                detail = match.get("decision_id", "")
+            elif kind == "content":
+                detail = _content_asset(match)
+            elif kind in {"pages", "deliverables"}:
+                detail = _normalise(match["description"])
+            identity = f"{key}|{detail}"
+            stable_id = sha256(identity.encode("utf-8", errors="surrogatepass")).hexdigest()[:16]
+            candidate = {
+                **proof, **match,
+                "id": f"req-clarification-{stable_id}",
+                "decision_id": match.get("decision_id", key),
+                "clarification_decision_id": key,
+                "requirement_kind": kind,
+                "category": target["category"],
+                "reason": item["attribution"],
+                "client_confirmation": {"confirmed": True, "source_id": source_id, "answer": answer},
+            }
+            rows, conflicts = _update_rows(rows, target, candidate)
+            item.update(
+                outcome="Conflict" if conflicts else "Confirmed",
+                reason="The answer conflicts with existing evidence. Both sources were retained for review."
+                if conflicts else "The client-attributed answer updated the decision.",
+                requirement_ids=sorted(conflicts) if conflicts else [candidate["id"]],
+            )
+            item["target"] = {**target, "requirement_ids": item["requirement_ids"]}
+    return refresh_analysis({
+        **analysis, "requirements": rows, "sources": sources, "clarification_history": [*history, item],
+    }, analysis["clarity_progress"]["initial_percentage"])
+
+
+def replay_clarifications(text: str, history: list, update: dict) -> dict:
+    """Reconstruct analysis from the original request and validated update entries."""
+    if not isinstance(history, list) or len(history) >= MAX_CLARIFICATIONS:
+        raise ClarificationError(f"Provide a history with fewer than {MAX_CLARIFICATIONS} entries.")
+    entries = [_entry(value) for value in [*history, update]]
+    analysis = analyse_request(text)
+    for entry in entries:
+        analysis = _apply(analysis, entry)
+    return analysis

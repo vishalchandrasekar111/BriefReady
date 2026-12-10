@@ -29,7 +29,8 @@
                     <h2 id="request-title">Project request</h2>
                     <button id="load-example" class="button secondary" type="button">Load example</button>
                 </div>
-                <form id="request-form" data-endpoint="{{ url_for('analyse') }}" data-limit="{{ max_request_length }}">
+                <form id="request-form" data-endpoint="{{ url_for('analyse') }}" data-limit="{{ max_request_length }}"
+                      data-clarify-endpoint="{{ url_for('clarify') }}" data-answer-limit="{{ max_answer_length }}">
                     <label for="request-text">Client message</label>
                     <textarea id="request-text" rows="8" placeholder="Paste your client’s project request here…" aria-describedby="request-count request-error"></textarea>
                     <div class="input-meta">
@@ -65,6 +66,11 @@
                             <p id="threshold-note" class="muted small"></p>
                         </div>
                     </div>
+                    <dl class="clarity-progress" aria-label="Clarity change">
+                        <div><dt>Initial</dt><dd id="initial-clarity"></dd></div>
+                        <div><dt>Current</dt><dd id="current-clarity"></dd></div>
+                        <div><dt>Change</dt><dd id="clarity-difference"></dd></div>
+                    </dl>
                     <dl id="requirement-counts" class="counts"></dl>
                     <details id="score-details">
                         <summary>Category scoring breakdown</summary>
@@ -110,8 +116,13 @@
                     <button id="copy-questions" class="button secondary" type="button">Copy questions</button>
                 </div>
                 <p id="questions-feedback" class="feedback" role="status"></p>
+                <p id="clarification-status" class="feedback" role="status" tabindex="-1"></p>
                 <ol id="question-list" class="question-list"></ol>
                 <button id="toggle-questions" class="button secondary" type="button" aria-controls="question-list" aria-expanded="false" hidden></button>
+                <section id="clarification-history" class="clarification-history" aria-labelledby="history-title" hidden>
+                    <h3 id="history-title">Recorded clarification history</h3>
+                    <ol id="history-list" class="question-list"></ol>
+                </section>
             </section>
             <section id="brief" class="panel" aria-labelledby="brief-title">
                 <div class="section-header">
@@ -136,5 +147,24 @@
             </section>
         </div>
     </main>
+    <template id="answer-editor-template">
+        <details class="answer-editor">
+            <summary>Record client answer</summary>
+            <form class="answer-form">
+                <label>Client’s answer
+                    <textarea rows="3" placeholder="Enter the answer provided by the client"></textarea>
+                </label>
+                <label class="approval-label">
+                    <input type="checkbox">
+                    The client provided or approved this answer.
+                </label>
+                <div class="button-group">
+                    <button class="button primary" type="submit" data-clarification-submit>Apply answer</button>
+                    <button class="text-button" type="button" data-defer data-clarification-submit>Defer · To be confirmed</button>
+                </div>
+                <p class="form-error" role="alert" hidden></p>
+            </form>
+        </details>
+    </template>
 </body>
 </html>

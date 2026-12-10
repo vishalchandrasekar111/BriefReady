@@ -117,8 +117,8 @@ def _review_gap(text, source_id, start, end, review):
     })
 
 
-def analyse_request(text: str, source_id: str = "client_request") -> dict:
-    """Return JSON-ready requirements and review spans for one intact source.
+def extract_request(text: str, source_id: str = "client_request") -> dict:
+    """Extract JSON-ready requirements and review spans for one intact source.
 
     Offsets are zero-based Python character indices with an exclusive end.
     Missing decisions have null evidence and null polarity.
@@ -236,12 +236,36 @@ def analyse_request(text: str, source_id: str = "client_request") -> dict:
         requirement["id"] = f"req-{number:03d}"
     sources = {source_id: text}
     verified = [verify_requirement(requirement, sources) for requirement in requirements]
-    analysis = {
+    return {
         "source_id": source_id,
         "original_request": text,
         "requirements": verified,
         "manual_review": review,
-        "clarity_score": calculate_clarity_score(verified),
-        "critical_gate": evaluate_critical_gate(verified),
     }
-    return {**analysis, **generate_project_review(analysis)}
+
+
+def refresh_analysis(analysis: dict, initial_percentage=None) -> dict:
+    """Rebuild derived views from current verified requirements."""
+    rows = analysis["requirements"]
+    score = calculate_clarity_score(rows)
+    current = score["overall_percentage"]
+    initial = current if initial_percentage is None else initial_percentage
+    updated = {
+        **analysis,
+        "clarity_score": score,
+        "critical_gate": evaluate_critical_gate(rows),
+        "clarity_progress": {
+            "initial_percentage": initial,
+            "current_percentage": current,
+            "difference_points": round(current - initial, 2),
+        },
+    }
+    return {**updated, **generate_project_review(updated)}
+
+
+def analyse_request(text: str, source_id: str = "client_request") -> dict:
+    return refresh_analysis({
+        **extract_request(text, source_id),
+        "sources": {source_id: text},
+        "clarification_history": [],
+    })
