@@ -8,12 +8,60 @@
     "Responsibilities": 10,
     "Acceptance criteria": 10
   },
+  "critical_gate": {
+    "profiles": {
+      "website": ["project_scope", "page_scope", "main_functionality", "content_responsibility", "delivery_deadline"],
+      "software": ["project_scope", "software_deliverables", "main_functionality", "delivery_deadline"]
+    },
+    "decisions": {
+      "project_scope": {
+        "label": "Project scope",
+        "kind": "objective",
+        "specificity_pattern": "^(?!(?:web\\s*sites?|online stores?|(?:web |mobile |desktop |custom )?(?:apps?|applications?|software|platforms?))$).+"
+      },
+      "page_scope": {
+        "label": "Page scope",
+        "kind": "pages",
+        "specificity_pattern": "^(?!(?:\\d+|one|two|three|four|five)\\s+pages?$).+"
+      },
+      "software_deliverables": {"label": "Software deliverables", "kind": "deliverables"},
+      "main_functionality": {"label": "Main functionality", "kind": "features"},
+      "content_responsibility": {
+        "label": "Content responsibility",
+        "kind": "content",
+        "owner_pattern": "\\b(?P<owner>we|i|client|developer|agency|you|our team|us|me)\\b",
+        "subject_pattern": "\\b(?P<subject>content|copy|text|photos|images)\\b"
+      },
+      "delivery_deadline": {
+        "label": "Delivery deadline",
+        "kind": "deadline",
+        "compare_values": true,
+        "specificity_pattern": "(?:\\d[/-]\\d|\\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\b|\\b(?:days?|weeks?|months?)\\b)"
+      },
+      "booking_workflow": {
+        "label": "Booking workflow",
+        "kind": "booking_workflow",
+        "trigger_rule": "booking",
+        "conflict_patterns": ["(?:approve|manually approved)", "automatically confirmed"]
+      },
+      "payment_provider": {
+        "label": "Payment provider",
+        "kind": "payment_provider",
+        "trigger_rule": "payments",
+        "alternate_detail_pattern": "^stripe integration$",
+        "value_pattern": "\\b(?:stripe|razorpay|paypal|square)\\b",
+        "compare_values": true
+      }
+    }
+  },
   "categories": {
     "objective": "Project objective",
     "pages": "Scope and deliverables",
     "deliverables": "Scope and deliverables",
     "design": "Scope and deliverables",
     "features": "Functional requirements",
+    "booking_workflow": "Functional requirements",
+    "payment_provider": "Functional requirements",
     "deadline": "Deadline",
     "budget": "Budget",
     "content": "Responsibilities",
@@ -59,6 +107,16 @@
       "id": "booking",
       "decision": "features",
       "pattern": "\\b(?:(?:online\\s+)?(?:table|appointment|room)\\s+(?:booking|reservations?)|booking system|online booking)\\b"
+    },
+    {
+      "id": "booking_workflow",
+      "decision": "booking_workflow",
+      "pattern": "\\b(?:(?:staff|admins?|the restaurant)\\s+(?:will |must )?(?:approve|confirm)\\s+(?:each |every |all )?bookings?|(?:customers|guests|users)\\s+(?:can |must |will )?(?:choose|select)\\s+(?:a )?date and time to book|bookings?\\s+(?:are|will be)\\s+(?:automatically confirmed|manually approved))\\b"
+    },
+    {
+      "id": "payment_provider",
+      "decision": "payment_provider",
+      "pattern": "\\b(?:use|integrate)\\s+(?:Stripe|Razorpay|PayPal|Square)\\s+for\\s+(?:online\\s+)?payments?\\b"
     },
     {
       "id": "login",

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .classifier import classify
 from .clarity_score import calculate_clarity_score
+from .critical_gate import evaluate_critical_gate
 from .evidence import verify_requirement
 
 
@@ -177,6 +178,8 @@ def analyse_request(text: str, source_id: str = "client_request") -> dict:
                 evidence_end = len(clause)
             requirement = {
                 "category": _LIBRARY["categories"][rule["decision"]],
+                "requirement_kind": rule["decision"],
+                "rule_id": rule["id"],
                 "description": match.group(),
                 "status": status,
                 "polarity": "exclusion" if exclusion else "inclusion",
@@ -184,6 +187,8 @@ def analyse_request(text: str, source_id: str = "client_request") -> dict:
                 **_evidence(text, source_id, clause_start + evidence_start, clause_start + evidence_end),
             }
             requirements.append(requirement)
+            if "project_type" in rule:
+                requirement["project_type"] = rule["project_type"]
             if rule["decision"] in _SINGLE_DECISIONS:
                 requirement["decision_id"] = rule["decision"]
                 requirement["decision_value"] = match.group()
@@ -236,4 +241,5 @@ def analyse_request(text: str, source_id: str = "client_request") -> dict:
         "requirements": verified,
         "manual_review": review,
         "clarity_score": calculate_clarity_score(verified),
+        "critical_gate": evaluate_critical_gate(verified),
     }
