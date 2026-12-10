@@ -139,7 +139,10 @@ def test_low_clarity_cannot_override_resolved_critical_decisions(monkeypatch):
     ]
     assert calculate_clarity_score(rows)["overall_percentage"] < 60
     assert evaluate_critical_gate(rows) == analysis["critical_gate"]
-    monkeypatch.setattr(extractor, "calculate_clarity_score", lambda rows: {"overall_percentage": 0})
+    monkeypatch.setattr(
+        extractor, "calculate_clarity_score",
+        lambda rows: {**analysis["clarity_score"], "overall_percentage": 0},
+    )
     assert analyse_request(WEBSITE)["critical_gate"] == analysis["critical_gate"]
 
 

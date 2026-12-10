@@ -1,1 +1,79 @@
-[]
+{
+  "project_type": {
+    "question": "What type of project is this, and what outcome should it achieve?"
+  },
+  "project_scope": {
+    "question": "What is the project’s purpose, and what should the first release cover?"
+  },
+  "page_scope": {
+    "question": "Which pages should be included in the first release?",
+    "options": [
+      "Agree on a list of launch pages.",
+      "Separate launch pages from pages planned for a later release."
+    ]
+  },
+  "software_deliverables": {
+    "question": "What software deliverables should be handed over?"
+  },
+  "main_functionality": {
+    "question": "Which features must the first release support?"
+  },
+  "design": {
+    "question": "What should the design look and feel like? Can you share examples?",
+    "options": [
+      "Share reference sites and explain what you like about them.",
+      "Provide existing brand guidelines, colours and typography."
+    ]
+  },
+  "content_responsibility": {
+    "question": "Who will write, supply and approve the content?",
+    "options": [
+      "The client supplies and approves the content.",
+      "The developer drafts the content for client approval."
+    ]
+  },
+  "hosting": {
+    "question": "Who will provide and manage hosting?",
+    "options": [
+      "The client provides an existing hosting account.",
+      "The developer proposes hosting for the client to approve."
+    ]
+  },
+  "delivery_deadline": {
+    "question": "What delivery date or timeframe should the project use?",
+    "options": [
+      "Provide a firm delivery date.",
+      "Agree on a delivery duration and its start point."
+    ]
+  },
+  "booking_workflow": {
+    "question": "How should customers book, and how are bookings confirmed?",
+    "options": [
+      "Staff review and approve each booking.",
+      "Bookings are confirmed automatically after the customer selects a date and time."
+    ]
+  },
+  "payment_provider": {
+    "question": "Which payment provider should be used, and who will supply the account?",
+    "options": [
+      "Use an existing client-approved payment provider.",
+      "Compare providers and confirm one before implementation."
+    ]
+  },
+  "acceptance": {
+    "question": "What checks will the client use to accept the work?",
+    "options": [
+      "Agree on test scenarios for the main user journeys.",
+      "Agree on a checklist for client sign-off."
+    ]
+  },
+  "budget": {
+    "question": "What budget or budget range has the client approved?"
+  },
+  "feature": {
+    "question": "Should this feature be included, excluded or deferred?"
+  },
+  "manual_review": {
+    "question": "How should this unanalysed text affect the project scope?"
+  }
+}

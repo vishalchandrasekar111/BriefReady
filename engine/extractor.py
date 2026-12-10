@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+from .brief_generator import generate_project_review
 from .classifier import classify
 from .clarity_score import calculate_clarity_score
 from .critical_gate import evaluate_critical_gate
@@ -235,7 +236,7 @@ def analyse_request(text: str, source_id: str = "client_request") -> dict:
         requirement["id"] = f"req-{number:03d}"
     sources = {source_id: text}
     verified = [verify_requirement(requirement, sources) for requirement in requirements]
-    return {
+    analysis = {
         "source_id": source_id,
         "original_request": text,
         "requirements": verified,
@@ -243,3 +244,4 @@ def analyse_request(text: str, source_id: str = "client_request") -> dict:
         "clarity_score": calculate_clarity_score(verified),
         "critical_gate": evaluate_critical_gate(verified),
     }
+    return {**analysis, **generate_project_review(analysis)}
