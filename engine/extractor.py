@@ -1,1 +1,228 @@
-"""Requirement extraction."""
+"""Extract rule matches and review gaps while retaining original source offsets."""
+
+import json
+import re
+from pathlib import Path
+
+from .classifier import classify
+
+
+_LIBRARY = json.loads(
+    (Path(__file__).resolve().parents[1] / "rules" / "requirements.json")
+    .read_text(encoding="utf-8")
+)
+_RULES = [
+    (rule, re.compile(rule["pattern"], re.IGNORECASE))
+    for rule in _LIBRARY["rules"]
+]
+_CONTEXT = {
+    name: re.compile(pattern, re.IGNORECASE)
+    for name, pattern in _LIBRARY["context"].items()
+}
+# Keep decimals and currency abbreviations intact. Break at contrast and at
+# conjunctions that introduce a fresh instruction or change its polarity.
+_BOUNDARY = re.compile(
+    r"[!?;\r\n]+|(?<!\bRs)(?<!\bMr)(?<!\bMs)\.(?=\s|$)"
+    r"|\b(?:but|however)\b"
+    r"|\b(?:and|or)\s+(?=(?:I|we|you|the client|the developer|maybe|possibly|"
+    r"perhaps|no|not|without|exclude|include|add|omit)\b)",
+    re.IGNORECASE,
+)
+_CONTINUATION = re.compile(r"\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)\s*", re.IGNORECASE)
+_TRAILING_HEDGE = re.compile(
+    r"\s*[,(-]?\s*(?:maybe|possibly|if possible|if needed)\b",
+    re.IGNORECASE,
+)
+_BUDGET_CONTEXT = re.compile(
+    r"\b(?:budget|spend|afford|allocated|cost|pay)\b", re.IGNORECASE
+)
+_MONEY_ONLY = re.compile(r"^[\s:–-]*$")
+
+
+def _clauses(text):
+    start = 0
+    for boundary in _BOUNDARY.finditer(text):
+        end = boundary.end() if boundary.group().startswith("?") else boundary.start()
+        yield start, end
+        start = boundary.end()
+    yield start, len(text)
+
+
+def _evidence(text, source_id, start=None, end=None):
+    return {
+        "quotation": text[start:end] if start is not None else None,
+        "source_id": source_id,
+        "start": start,
+        "end": end,
+    }
+
+
+def _matches(clause):
+    matches = [
+        (match, rule)
+        for rule, pattern in _RULES
+        for match in pattern.finditer(clause)
+    ]
+    # Prefer the more specific span when two rules cover the same wording.
+    matches.sort(key=lambda item: (item[0].start(), -len(item[0].group())))
+    end = 0
+    for match, rule in matches:
+        if match.start() >= end:
+            yield match, rule
+            end = match.end()
+
+
+def _local_cues(window):
+    cues = {
+        name: pattern.search(window)
+        for name, pattern in _CONTEXT.items()
+        if name not in {"filler", "question"}
+    }
+    # Mask non-exclusion uses without shifting the evidence offsets.
+    cues["negation"] = _CONTEXT["negation"].search(
+        re.sub(r"\b(?:not\s+(?:only|sure|certain)|no\s+later\s+than)\b",
+               lambda match: " " * len(match.group()), window, flags=re.IGNORECASE)
+    )
+    return {name: match for name, match in cues.items() if match}
+
+
+def _feature_key(wording):
+    return re.sub(r"\bpayments$", "payment", " ".join(wording.casefold().split()))
+
+
+def _budget_match(match):
+    clause = match.string
+    return (
+        _BUDGET_CONTEXT.search(clause[:match.end()])
+        or _MONEY_ONLY.fullmatch(clause[:match.start()] + clause[match.end():])
+    )
+
+
+def _review_gap(text, source_id, start, end, review):
+    gap = text[start:end]
+    # Retain the original gap in output. Remove filler only when checking if
+    # any usable words remain in the gap.
+    if not re.search(r"\w", _CONTEXT["filler"].sub("", gap)):
+        return
+    leading = len(gap) - len(gap.lstrip(" \t,:-"))
+    trailing = len(gap.rstrip(" \t,:-"))
+    review.append({
+        "status": "Not analysed — requires manual review",
+        **_evidence(text, source_id, start + leading, start + trailing),
+    })
+
+
+def analyse_request(text: str, source_id: str = "client_request") -> dict:
+    """Return JSON-ready requirements and review spans for one intact source.
+
+    Offsets are zero-based Python character indices with an exclusive end.
+    Missing decisions have null evidence and null polarity.
+    """
+    if not isinstance(text, str):
+        raise TypeError("Client request must be a string.")
+    if not text.strip():
+        raise ValueError("Client request must not be blank.")
+    if not isinstance(source_id, str) or not source_id.strip():
+        raise ValueError("Source identifier must be a non-empty string.")
+
+    requirements = []
+    review = []
+    seen = set()
+    project_types = set()
+    by_feature = {}
+
+    for clause_start, clause_end in _clauses(text):
+        clause = text[clause_start:clause_end]
+        matches = [
+            (match, rule)
+            for match, rule in _matches(clause)
+            if rule["decision"] != "budget" or _budget_match(match)
+        ]
+        previous_end = 0
+        context_start = 0
+        list_start = 0
+        question = bool(_CONTEXT["question"].search(clause))
+        for index, (match, rule) in enumerate(matches):
+            start, end = match.span()
+            following_start = matches[index + 1][0].start() if index + 1 < len(matches) else len(clause)
+            if not _CONTINUATION.fullmatch(clause[context_start:start]):
+                list_start = context_start
+            window = clause[list_start:end]
+            cues = _local_cues(window)
+            # A design adjective before a project type is a separate decision.
+            if rule["decision"] == "objective":
+                cues.pop("vagueness", None)
+            if question:
+                cues["question"] = True
+            suffix = clause[end:following_start]
+            trailing_cue = _TRAILING_HEDGE.match(suffix)
+            # A trailing hedge belongs to this match only at the end of a clause.
+            if trailing_cue and index == len(matches) - 1:
+                cues["uncertainty"] = trailing_cue
+                end += trailing_cue.end()
+
+            exclusion = "negation" in cues
+            status, reason = classify(set(cues), exclusion)
+            prefix_starts = [
+                list_start + cues[name].start()
+                for name in ("negation", "uncertainty")
+                if name in cues and cues[name] is not trailing_cue
+            ]
+            evidence_start = min([start, *prefix_starts])
+            evidence_end = end
+            if question and re.fullmatch(r"\s*\?", clause[end:]):
+                evidence_end = len(clause)
+            requirement = {
+                "category": _LIBRARY["categories"][rule["decision"]],
+                "description": match.group(),
+                "status": status,
+                "polarity": "exclusion" if exclusion else "inclusion",
+                "reason": reason,
+                **_evidence(text, source_id, clause_start + evidence_start, clause_start + evidence_end),
+            }
+            requirements.append(requirement)
+            if rule["decision"] == "features":
+                key = _feature_key(match.group())
+                by_feature.setdefault(key, []).append(requirement)
+            if not exclusion:
+                seen.add(rule["decision"])
+                if "project_type" in rule:
+                    project_types.add(rule["project_type"])
+
+            _review_gap(text, source_id, clause_start + previous_end,
+                        clause_start + max(previous_end, evidence_start), review)
+            previous_end = evidence_end
+            if rule["decision"] != "design":
+                context_start = end
+
+        _review_gap(text, source_id, clause_start + previous_end, clause_end, review)
+
+    for group in by_feature.values():
+        confirmed = [item for item in group if item["status"] == "Confirmed"]
+        if len({item["polarity"] for item in confirmed}) > 1:
+            for item in confirmed:
+                item["status"] = "Unclear"
+                item["reason"] = "The request contains both an inclusion and an exclusion for this feature."
+
+    missing = dict(_LIBRARY["missing"]["common"])
+    for project_type in sorted(project_types):
+        missing.update(_LIBRARY["missing"][project_type])
+    for decision, description in missing.items():
+        if decision not in seen:
+            requirements.append({
+                "category": _LIBRARY["categories"][decision],
+                "description": description,
+                "status": "Missing",
+                "polarity": None,
+                "reason": "No matching inclusion was found for this decision.",
+                **_evidence(text, source_id),
+            })
+
+    for number, requirement in enumerate(requirements, start=1):
+        requirement["id"] = f"req-{number:03d}"
+    return {
+        "source_id": source_id,
+        "original_request": text,
+        "requirements": requirements,
+        "manual_review": review,
+    }

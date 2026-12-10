@@ -1,1 +1,137 @@
-[]
+{
+  "categories": {
+    "objective": "Project objective",
+    "pages": "Scope and deliverables",
+    "deliverables": "Scope and deliverables",
+    "design": "Scope and deliverables",
+    "features": "Functional requirements",
+    "deadline": "Deadline",
+    "budget": "Budget",
+    "content": "Responsibilities",
+    "hosting": "Responsibilities",
+    "acceptance": "Acceptance criteria"
+  },
+  "context": {
+    "uncertainty": "\\b(?:not\\s+(?:sure|certain)|maybe|possibly|perhaps|might|could|if possible|if needed|ideally|around|approximately|roughly|TBD|undecided|unknown|flexible|negotiable)\\b",
+    "vagueness": "\\b(?:modern|simple|attractive|sleek|user[- ]friendly|professional[- ]looking|ASAP|as soon as possible|quickly|soon)\\b",
+    "negation": "\\b(?:no|without|exclude[sd]?|omit|not|don['’]t|doesn['’]t|won['’]t|do\\s+not|isn['’]t)\\b",
+    "question": "\\?\\s*$",
+    "filler": "\\b(?:I|we|it|us|my|our|the|a|an|and|or|with|to|for|of|is|are|be|in|on|build|create|develop|make|need|want|require|include|add|have|deliver|please|budget|hello|hi|thanks|thank you)\\b"
+  },
+  "rules": [
+    {
+      "id": "website",
+      "decision": "objective",
+      "pattern": "\\b(?:(?:restaurant|business|company|portfolio|personal|school|hotel|nonprofit|e[- ]commerce|marketing|corporate)\\s+)?(?:web\\s*sites?|online stores?)\\b",
+      "project_type": "website"
+    },
+    {
+      "id": "software",
+      "decision": "objective",
+      "pattern": "\\b(?:(?:inventory|booking|mobile|web|desktop|management|tracking|custom|internal|Android|iOS)\\s+)*(?:applications?|apps?|software|platforms?|management systems?)\\b",
+      "project_type": "software"
+    },
+    {
+      "id": "pages",
+      "decision": "pages",
+      "pattern": "\\b(?:home\\s?page|(?:about(?: us)?|contact(?: us)?|menu|products?|services?|pricing|blog|landing|FAQ|checkout)\\s+pages?|(?:\\d+|one|two|three|four|five)\\s+pages?)\\b"
+    },
+    {
+      "id": "deliverables",
+      "decision": "deliverables",
+      "pattern": "\\b(?:source code|design mockups?|wireframes?|documentation|user manuals?|API documentation|mobile[- ]responsive (?:layout|design)|responsive (?:layout|design))\\b"
+    },
+    {
+      "id": "payments",
+      "decision": "features",
+      "pattern": "\\b(?:(?:online|card|digital)\\s+payments?|payment gateway|Stripe integration)\\b"
+    },
+    {
+      "id": "booking",
+      "decision": "features",
+      "pattern": "\\b(?:(?:online\\s+)?(?:table|appointment|room)\\s+(?:booking|reservations?)|booking system|online booking)\\b"
+    },
+    {
+      "id": "login",
+      "decision": "features",
+      "pattern": "\\b(?:(?:user|customer|admin)\\s+(?:login|sign[- ]?up)|log[- ]?in|sign[- ]?up|registration|authentication)\\b"
+    },
+    {
+      "id": "search",
+      "decision": "features",
+      "pattern": "\\b(?:(?:product|site|full[- ]text)\\s+search|search bar|search functionality|filtering)\\b"
+    },
+    {
+      "id": "dashboard",
+      "decision": "features",
+      "pattern": "\\b(?:admin dashboard|analytics dashboard|reporting dashboard)\\b"
+    },
+    {
+      "id": "contact",
+      "decision": "features",
+      "pattern": "\\b(?:contact forms?|enquiry forms?|inquiry forms?)\\b"
+    },
+    {
+      "id": "notifications",
+      "decision": "features",
+      "pattern": "\\b(?:(?:email|SMS|push)\\s+notifications?|notifications?)\\b"
+    },
+    {
+      "id": "commerce",
+      "decision": "features",
+      "pattern": "\\b(?:shopping carts?|inventory tracking|product catalo(?:g|gue)s?)\\b"
+    },
+    {
+      "id": "integration",
+      "decision": "features",
+      "pattern": "\\b(?:API integration|file uploads?|PDF exports?|CSV exports?|live chat)\\b"
+    },
+    {
+      "id": "budget",
+      "decision": "budget",
+      "pattern": "(?:US\\$|CA\\$|AU\\$|S\\$|[$€£₹¥]|\\b(?:INR|USD|EUR|GBP|CAD|AUD|SGD|AED|JPY|Rs\\.?)(?!\\w))\\s*[0-9]+(?:[,.][0-9]+)*(?:\\s*(?:k|lakh|crore|million)\\b)?|\\b[0-9]+(?:[,.][0-9]+)*(?:\\s*(?:k|lakh|crore|million)\\b)?\\s*(?:US\\$|CA\\$|AU\\$|S\\$|[$€£₹¥]|\\b(?:INR|USD|EUR|GBP|CAD|AUD|SGD|AED|JPY|Rs\\.?)(?!\\w))|\\bbudget\\s*(?:is|of|:)?\\s*(?:TBD|undecided|unknown|flexible|negotiable)\\b"
+    },
+    {
+      "id": "deadline",
+      "decision": "deadline",
+      "pattern": "\\b(?:(?:within|in)\\s+(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten)\\s+(?:business\\s+)?(?:days?|weeks?|months?)|(?:deadline\\s*(?:is|:)?|due|before|by|no later than|deliver(?:ed)?(?:\\s+on)?)\\s+(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\\s+\\d{4})?)|deadline\\s*(?:is|:)?\\s*(?:TBD|undecided|unknown|flexible)|ASAP|as soon as possible|quickly|soon)\\b"
+    },
+    {
+      "id": "content",
+      "decision": "content",
+      "pattern": "\\b(?:(?:we|I|(?:the\\s+)?(?:client|developer|agency)|you|our team)\\s+(?:(?:will|can|must|should)\\s+)?(?:(?:won['’]t|don['’]t|do not|not)\\s+)?(?:provide|write|supply|create|handle|own|send)\\s+(?:(?:the|all|website|site)\\s+)*(?:content|copy|text|photos|images)|content\\s+(?:will be|is)\\s+(?:provided|written|supplied)\\s+by\\s+(?:us|me|you|(?:the\\s+)?(?:client|developer|agency)))\\b"
+    },
+    {
+      "id": "hosting",
+      "decision": "hosting",
+      "pattern": "\\b(?:hosting\\s+(?:will be|is)\\s+(?:handled|provided|managed)\\s+by\\s+(?:us|me|you|(?:the\\s+)?(?:client|developer|agency))|(?:we|I|(?:the\\s+)?(?:client|developer|agency)|you|our team)\\s+(?:(?:will|can|must|should)\\s+)?(?:(?:won['’]t|don['’]t|do not|not)\\s+)?(?:provide|manage|handle|own|pay for)\\s+(?:the\\s+)?(?:hosting|domain registration))\\b"
+    },
+    {
+      "id": "acceptance",
+      "decision": "acceptance",
+      "pattern": "\\b(?:acceptance criteria\\s*:\\s*[^.!?;\\r\\n]+|(?:pages?|site|app|website)\\s+(?:must|should)\\s+load\\s+(?:within|in(?:\\s+under)?)\\s+\\d+(?:\\.\\d+)?\\s+seconds?|(?:must|should)\\s+(?:work|pass tests)\\s+on\\s+(?:Chrome|Firefox|Safari|Edge|iOS|Android)(?:\\s*(?:,|and)\\s*(?:Chrome|Firefox|Safari|Edge|iOS|Android))*)\\b"
+    },
+    {
+      "id": "design",
+      "decision": "design",
+      "pattern": "\\b(?:modern|simple|attractive|sleek|user[- ]friendly|professional[- ]looking)\\b"
+    }
+  ],
+  "missing": {
+    "common": {
+      "objective": "Project type or objective",
+      "features": "Main functionality",
+      "deadline": "Delivery date or duration",
+      "budget": "Budget amount",
+      "acceptance": "Acceptance criteria"
+    },
+    "website": {
+      "pages": "Page scope",
+      "content": "Content responsibility",
+      "hosting": "Hosting responsibility"
+    },
+    "software": {
+      "deliverables": "Software deliverables"
+    }
+  }
+}
