@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from .classifier import classify
+from .clarity_score import calculate_clarity_score
 from .evidence import verify_requirement
 
 
@@ -38,6 +39,7 @@ _BUDGET_CONTEXT = re.compile(
     r"\b(?:budget|spend|afford|allocated|cost|pay)\b", re.IGNORECASE
 )
 _MONEY_ONLY = re.compile(r"^[\s:–-]*$")
+_SINGLE_DECISIONS = {"budget", "deadline"}
 
 
 def _clauses(text):
@@ -182,8 +184,12 @@ def analyse_request(text: str, source_id: str = "client_request") -> dict:
                 **_evidence(text, source_id, clause_start + evidence_start, clause_start + evidence_end),
             }
             requirements.append(requirement)
+            if rule["decision"] in _SINGLE_DECISIONS:
+                requirement["decision_id"] = rule["decision"]
+                requirement["decision_value"] = match.group()
             if rule["decision"] == "features":
                 key = _feature_key(match.group())
+                requirement["decision_id"] = f"feature:{key}"
                 by_feature.setdefault(key, []).append(requirement)
             if not exclusion:
                 seen.add(rule["decision"])
@@ -212,6 +218,7 @@ def analyse_request(text: str, source_id: str = "client_request") -> dict:
         if decision not in seen:
             requirements.append({
                 "category": _LIBRARY["categories"][decision],
+                "decision_id": decision,
                 "description": description,
                 "status": "Missing",
                 "polarity": None,
@@ -222,9 +229,11 @@ def analyse_request(text: str, source_id: str = "client_request") -> dict:
     for number, requirement in enumerate(requirements, start=1):
         requirement["id"] = f"req-{number:03d}"
     sources = {source_id: text}
+    verified = [verify_requirement(requirement, sources) for requirement in requirements]
     return {
         "source_id": source_id,
         "original_request": text,
-        "requirements": [verify_requirement(requirement, sources) for requirement in requirements],
+        "requirements": verified,
         "manual_review": review,
+        "clarity_score": calculate_clarity_score(verified),
     }

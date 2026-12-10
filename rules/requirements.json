@@ -1,4 +1,13 @@
 {
+  "clarity_weights": {
+    "Project objective": 15,
+    "Scope and deliverables": 25,
+    "Functional requirements": 20,
+    "Deadline": 10,
+    "Budget": 10,
+    "Responsibilities": 10,
+    "Acceptance criteria": 10
+  },
   "categories": {
     "objective": "Project objective",
     "pages": "Scope and deliverables",
