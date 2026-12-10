@@ -6,7 +6,11 @@ def test_homepage_serves_heading_and_assets():
         homepage = client.get("/")
         assert homepage.status_code == 200
         html = homepage.get_data(as_text=True)
-        assert "<h1>BriefReady — Team Akatsuki</h1>" in html
+        assert "<h1>Project brief workspace</h1>" in html
+        assert "<title>BriefReady — Team Akatsuki</title>" in html
+        assert 'data-endpoint="/api/analyse"' in html
+        assert '<details id="gate-details">' in html
+        assert '<progress id="gate-progress"' in html
 
         for asset_url in ("/static/style.css", "/static/script.js"):
             assert asset_url in html

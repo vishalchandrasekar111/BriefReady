@@ -3,14 +3,138 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#17352a">
     <title>BriefReady — Team Akatsuki</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <script src="{{ url_for('static', filename='script.js') }}" defer></script>
 </head>
 <body>
-    <main>
-        <h1>BriefReady — Team Akatsuki</h1>
-        <p id="javascript-status">JavaScript has not run.</p>
+    <header class="site-header">
+        <div class="shell header-content">
+            <a class="brand" href="{{ url_for('index') }}" aria-label="BriefReady home">
+                <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 14l2 2 4-4" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg></span>
+                BriefReady
+            </a>
+            <span class="team">Team Akatsuki</span>
+        </div>
+    </header>
+    <main class="shell">
+        <div class="page-intro">
+            <h1>Project brief workspace</h1>
+            <p>Turn a client request into verified requirements, clarification questions and an editable brief.</p>
+        </div>
+        <div class="workspace">
+            <section class="panel request-panel" aria-labelledby="request-title">
+                <div class="section-header">
+                    <h2 id="request-title">Project request</h2>
+                    <button id="load-example" class="button secondary" type="button">Load example</button>
+                </div>
+                <form id="request-form" data-endpoint="{{ url_for('analyse') }}" data-limit="{{ max_request_length }}">
+                    <label for="request-text">Client message</label>
+                    <textarea id="request-text" rows="8" placeholder="Paste your client’s project request here…" aria-describedby="request-count request-error"></textarea>
+                    <div class="input-meta">
+                        <button id="clear-input" class="text-button" type="button">Clear input</button>
+                        <span id="request-count">0 / {{ "{:,}".format(max_request_length) }} characters</span>
+                    </div>
+                    <p id="request-error" class="form-error" role="alert" hidden></p>
+                    <div class="form-actions">
+                        <button id="analyse-button" class="button primary" type="submit">Analyse request <span aria-hidden="true">→</span></button>
+                        <span id="analysis-status" class="muted" role="status"></span>
+                    </div>
+                </form>
+                <noscript><p class="form-error">Enable JavaScript to analyse a request in this workspace.</p></noscript>
+            </section>
+            <section id="overview" class="panel overview-panel" aria-labelledby="overview-title">
+                <div class="section-header"><h2 id="overview-title">Analysis overview</h2></div>
+                <div id="empty-overview" class="empty-overview">
+                    <span class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 19h16M6 15v-4m6 4V5m6 10V8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+                    <p>Analyse a request to see its clarity score, critical decisions and requirement counts.</p>
+                </div>
+                <div id="overview-results" hidden>
+                    <div class="score-layout">
+                        <div id="clarity-gauge" class="gauge">
+                            <svg viewBox="0 0 100 100" aria-hidden="true">
+                                <circle class="gauge-track" cx="50" cy="50" r="43"/>
+                                <circle id="gauge-value" class="gauge-fill" cx="50" cy="50" r="43" pathLength="100" transform="rotate(-90 50 50)"/>
+                            </svg>
+                            <strong id="clarity-value"></strong>
+                        </div>
+                        <div>
+                            <h3>Weighted Clarity Score</h3>
+                            <p id="clarity-recommendation"></p>
+                            <p id="threshold-note" class="muted small"></p>
+                        </div>
+                    </div>
+                    <dl id="requirement-counts" class="counts"></dl>
+                    <details id="score-details">
+                        <summary>Category scoring breakdown</summary>
+                        <table class="score-table">
+                            <thead><tr><th scope="col">Category</th><th scope="col">Weight</th><th scope="col">Contribution</th></tr></thead>
+                            <tbody id="score-rows"></tbody>
+                        </table>
+                    </details>
+                    <div class="gate">
+                        <div class="section-header"><h3>Critical Requirement Gate</h3><span id="gate-status" class="badge"></span></div>
+                        <p id="gate-counts"></p>
+                        <progress id="gate-progress" max="1" value="0" aria-label="Resolved critical decisions" aria-describedby="gate-counts" hidden></progress>
+                        <p id="gate-recommendation" class="muted small"></p>
+                        <details id="gate-details">
+                            <summary>Critical decisions</summary>
+                            <ul id="gate-decisions" class="gate-list"></ul>
+                        </details>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <div id="analysis-results" hidden>
+            <nav class="result-nav" aria-label="Analysis sections">
+                <a href="#requirements">Requirements</a><a href="#clarifications">Clarification questions</a><a href="#brief">Project brief</a>
+            </nav>
+            <section id="requirements" class="panel" aria-labelledby="requirements-title">
+                <div class="section-header"><h2 id="requirements-title">Requirement review</h2></div>
+                <div class="review-grid">
+                    <aside class="source-panel" aria-labelledby="source-title">
+                        <h3 id="source-title">Original client request</h3>
+                        <p id="source-help" class="muted small">Select verified evidence to highlight it here.</p>
+                        <pre id="original-request" tabindex="0" aria-describedby="source-help"></pre>
+                        <p id="evidence-feedback" class="small" role="status"></p>
+                        <button id="clear-highlight" class="text-button" type="button" hidden>Clear highlight</button>
+                    </aside>
+                    <div id="requirement-groups"></div>
+                </div>
+            </section>
+            <section id="clarifications" class="panel" aria-labelledby="questions-title">
+                <div class="section-header">
+                    <h2 id="questions-title">Clarification questions</h2>
+                    <button id="copy-questions" class="button secondary" type="button">Copy questions</button>
+                </div>
+                <p id="questions-feedback" class="feedback" role="status"></p>
+                <ol id="question-list" class="question-list"></ol>
+                <button id="toggle-questions" class="button secondary" type="button" aria-controls="question-list" aria-expanded="false" hidden></button>
+            </section>
+            <section id="brief" class="panel" aria-labelledby="brief-title">
+                <div class="section-header">
+                    <h2 id="brief-title">Project brief</h2>
+                    <div class="button-group">
+                        <button id="reset-brief" class="text-button" type="button">Reset to generated brief</button>
+                        <button id="copy-brief" class="button secondary" type="button">Copy brief</button>
+                    </div>
+                </div>
+                <p id="brief-feedback" class="feedback" role="status"></p>
+                <div id="brief-sections" class="brief-sections"></div>
+                <label for="brief-text">Editable brief</label>
+                <textarea id="brief-text" rows="12" spellcheck="false"></textarea>
+                <div class="checklist">
+                    <div class="section-header">
+                        <h3>Deliverables checklist</h3>
+                        <button id="copy-checklist" class="button secondary" type="button">Copy checklist</button>
+                    </div>
+                    <p id="checklist-feedback" class="feedback" role="status"></p>
+                    <ul id="checklist-items"></ul>
+                </div>
+            </section>
+        </div>
     </main>
 </body>
 </html>
