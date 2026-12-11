@@ -5,15 +5,41 @@ from datetime import date
 from hashlib import sha256
 
 from .clarification import _GATE_RULES, _confirmed, _kind, _normalise
-from .critical_gate import _CONTENT_ALIASES, _conflicting_owners
+from .critical_gate import _CONTENT_ALIASES, _conflicting_owners, _matches_decision
 from .evidence import verify_requirement
-from .extractor import _local_cues, analyse_request, extract_request, refresh_analysis
+from .extractor import _LIBRARY, _local_cues, analyse_request, extract_request, refresh_analysis
 
 
 MAX_ANSWER_LENGTH = 600
 MAX_CLARIFICATIONS = 20
 _PAGE_COUNT = re.compile(r"(?:\d+|one|two|three|four|five)\s+pages?", re.IGNORECASE)
-_BARE_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_PAGE_NAME = re.compile(
+    r"^(?:home(?:\s*page)?|about(?:\s+us)?(?:\s+page)?|menu(?:\s+page)?|"
+    r"contact(?:\s+us)?(?:\s+page)?|gallery(?:\s+page)?|services?(?:\s+page)?|"
+    r"pricing(?:\s+page)?|blog(?:\s+page)?|products?(?:\s+page)?|faq(?:\s+page)?|"
+    r"book(?:ing)?(?:\s+page)?)$",
+    re.IGNORECASE,
+)
+_PAGE_LIST_SEP = re.compile(r"\s*(?:,\s*(?:and\s+)?|/\s*|\band\b\s*)\s*", re.IGNORECASE)
+_BARE_ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_NUMERIC_DATE = re.compile(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b")
+_MONTH_FIRST_DATE = re.compile(
+    r"\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+    r"\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b",
+    re.IGNORECASE,
+)
+_DAY_FIRST_DATE = re.compile(
+    r"\b(\d{1,2})(?:st|nd|rd|th)?\s+"
+    r"(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+    r"(?:\s+(\d{4}))?\b",
+    re.IGNORECASE,
+)
+_MONTH_NUMBERS = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
 _BARE_DURATION = re.compile(r"(?:[1-9]\d*|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:business\s+)?(?:days?|weeks?|months?)\.?", re.I)
 _CONTENT_OPTION = re.compile(
     r"(?:the client supplies and approves the content|"
@@ -37,16 +63,33 @@ class ClarificationError(ValueError):
     """A user-correctable error in a clarification entry."""
 
 
-def _entry(value):
+def _parse_recorded_on(value, current_date: date) -> str:
+    if not isinstance(value, str) or not _BARE_ISO_DATE.fullmatch(value):
+        raise ClarificationError("Clarification recorded_on must be a valid ISO date (YYYY-MM-DD).")
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        raise ClarificationError("Clarification recorded_on must be a valid ISO date (YYYY-MM-DD).") from None
+    if parsed > current_date:
+        raise ClarificationError("Clarification recorded_on date cannot be in the future.")
+    return value
+
+
+def _entry(value, today=date.today):
     if not isinstance(value, dict):
         raise ClarificationError("Each clarification must be an object.")
     action = value.get("action")
     decision_id = value.get("decision_id")
     if not isinstance(decision_id, str) or not decision_id.strip() or len(decision_id) > 256:
         raise ClarificationError("Provide a valid clarification decision ID.")
-    if action == "defer" and set(value) == {"decision_id", "action"}:
+    keys = set(value)
+    if "recorded_on" in keys:
+        _parse_recorded_on(value["recorded_on"], today())
+    allowed_defer = {"decision_id", "action"} | ({"recorded_on"} & keys)
+    allowed_answer = {"action", "decision_id", "answer", "client_approved"} | ({"recorded_on"} & keys)
+    if action == "defer" and keys == allowed_defer:
         return value.copy()
-    if action != "answer" or set(value) != {"action", "decision_id", "answer", "client_approved"}:
+    if action != "answer" or keys != allowed_answer:
         raise ClarificationError("Provide an answer with explicit client approval, or defer the decision.")
     answer = value["answer"]
     if not isinstance(answer, str) or not answer.strip() or len(answer) > MAX_ANSWER_LENGTH:
@@ -69,65 +112,138 @@ def _target(analysis, decision_id):
     raise ClarificationError("This decision is not open for clarification in the current analysis.")
 
 
-def _matched_answer(answer, target, related):
+def _validate_deadline_dates(text: str, current_date: date):
+    for match in _BARE_ISO_DATE.finditer(text):
+        raw = match.group(0)
+        try:
+            parsed = date.fromisoformat(raw)
+        except ValueError:
+            return f"The date {raw} is not a valid calendar date."
+        if parsed < current_date:
+            return f"The date {raw} is in the past. Provide a current or future delivery date."
+
+    for match in _NUMERIC_DATE.finditer(text):
+        raw = match.group(0)
+        first, second, year_text = int(match.group(1)), int(match.group(2)), match.group(3)
+        year = 2000 + int(year_text) if len(year_text) == 2 else int(year_text)
+        if 1 <= first <= 12 and 1 <= second <= 12 and first != second:
+            return (
+                f"The date {raw} is ambiguous between DD/MM and MM/DD. "
+                "Ask the client to confirm the date format."
+            )
+        if first > 12 and 1 <= second <= 12:
+            day, month = first, second
+        elif 1 <= first <= 12 and second > 12:
+            month, day = first, second
+        elif first == second and 1 <= first <= 12:
+            month = day = first
+        else:
+            return f"The date {raw} is not a valid calendar date."
+        try:
+            parsed = date(year, month, day)
+        except ValueError:
+            return f"The date {raw} is not a valid calendar date."
+        if parsed < current_date:
+            return f"The date {raw} is in the past. Provide a current or future delivery date."
+
+    for pattern, month_group, day_group, year_group in (
+        (_MONTH_FIRST_DATE, 1, 2, 3),
+        (_DAY_FIRST_DATE, 2, 1, 3),
+    ):
+        for match in pattern.finditer(text):
+            month = _MONTH_NUMBERS[match.group(month_group)[:3].casefold()]
+            day = int(match.group(day_group))
+            year_text = match.group(year_group)
+            if not year_text:
+                if (month, day) == (2, 29):
+                    return "No year given; please include the year."
+                try:
+                    parsed = date(current_date.year, month, day)
+                except ValueError:
+                    return f"The date {match.group(0)} is not a valid calendar date."
+                if parsed < current_date:
+                    return "No year given; please include the year."
+                continue
+            try:
+                parsed = date(int(year_text), month, day)
+            except ValueError:
+                return f"The date {match.group(0)} is not a valid calendar date."
+            if parsed < current_date:
+                return f"The date {match.group(0)} is in the past. Provide a current or future delivery date."
+    return None
+
+
+def _matched_answer(answer, target, related, today=date.today):
     """Match one bounded answer against the selected decision's vocabulary."""
     kind = target["requirement_kind"]
     cues = _local_cues(answer)
     if not kind or "uncertainty" in cues or "vagueness" in cues or "?" in answer:
-        return None
+        return None, None
     text = answer.strip()
     probe = text
     if kind == "deadline":
-        for value in _BARE_ISO_DATE.findall(text):
-            try:
-                date.fromisoformat(value)
-            except ValueError:
-                return None
+        date_error = _validate_deadline_dates(text, today())
+        if date_error:
+            return None, date_error
         probe = f"Within {text}" if _BARE_DURATION.fullmatch(text) else f"Deadline: {text}"
     if kind == "design" and _DESIGN_SPECIFICS.search(text) and "negation" not in cues:
-        return {"description": text, "polarity": "inclusion"}
+        return {"description": text, "polarity": "inclusion"}, None
     if kind == "content" and _CONTENT_OPTION.fullmatch(text):
-        return {"description": text, "polarity": "inclusion", "rule_id": "content"}
+        return {"description": text, "polarity": "inclusion", "rule_id": "content"}, None
     if kind == "hosting" and _HOSTING_OPTION.fullmatch(text):
-        return {"description": text, "polarity": "inclusion", "rule_id": "hosting"}
+        return {"description": text, "polarity": "inclusion", "rule_id": "hosting"}, None
     if kind == "payment_provider" and _PAYMENT_PROVIDER.fullmatch(text):
         return {"description": text, "polarity": "inclusion", "rule_id": "payment_provider",
-                "decision_value": text.rstrip(".")}
+                "decision_value": text.rstrip(".")}, None
+    if kind == "pages" and "negation" not in cues:
+        cleaned = text.rstrip(".").strip()
+        parts = [part.strip() for part in _PAGE_LIST_SEP.split(cleaned) if part.strip()]
+        if len(parts) >= 2:
+            if re.search(r"\s+pages$", parts[-1], re.IGNORECASE):
+                stripped_last = re.sub(r"\s+pages$", "", parts[-1], flags=re.IGNORECASE).strip()
+                if _PAGE_NAME.fullmatch(stripped_last):
+                    parts[-1] = stripped_last
+            if all(_PAGE_NAME.fullmatch(part) for part in parts):
+                deduped = list(dict.fromkeys(parts))
+                if len(deduped) >= 2:
+                    return {"description": ", ".join(deduped), "polarity": "inclusion", "rule_id": "pages"}, None
     modes = [mode for mode, pattern in _BOOKING_MODES.items() if pattern.search(text)] if kind == "booking_workflow" else []
     if len(modes) > 1:
-        return None
+        return None, None
     if modes and "negation" not in cues and re.search(r"\b(?:bookings?|reservations?)\b", text, re.I):
-        return {"description": text, "polarity": "inclusion", "rule_id": "booking_workflow", "decision_value": modes[0]}
+        return {"description": text, "polarity": "inclusion", "rule_id": "booking_workflow", "decision_value": modes[0]}, None
 
     matches = [row for row in extract_request(probe)["requirements"] if _kind(row) == kind and row["status"] != "Missing"]
     if kind == "features":
         feature_ids = {
             row["decision_id"] for row in related
-            if row.get("decision_id", "").startswith("feature:") and row["status"] != "Confirmed"
+            if row.get("decision_id", "").startswith("feature:")
         }
         if target["decision_id"].startswith("feature:"):
             feature_ids.add(target["decision_id"])
         if feature_ids:
             matches = [row for row in matches if row.get("decision_id") in feature_ids]
     if not matches or not all(_confirmed(row) for row in matches):
-        return None
+        return None, None
     if kind == "pages" and any(_PAGE_COUNT.fullmatch(row["description"]) for row in matches):
-        return None
+        return None, None
     if len({row["polarity"] for row in matches}) != 1:
-        return None
+        return None, None
     descriptions = list(dict.fromkeys(row["description"] for row in matches))
     if len(descriptions) > 1 and kind not in {"pages", "deliverables"}:
-        return None
+        return None, None
     first = matches[0]
     return {
         **{key: first[key] for key in ("rule_id", "project_type", "decision_id", "decision_value", "polarity") if key in first},
         "description": ", ".join(descriptions),
-    }
+    }, None
 
 
 def _related_rows(rows, target):
     kind = target["requirement_kind"]
     key = target["decision_id"]
+    if key in _GATE_RULES:
+        return [row for row in rows if _matches_decision(row, key, kind)]
     return [
         row for row in rows
         if _kind(row) == kind and (row["id"] in target["requirement_ids"] or row.get("clarification_decision_id") == key)
@@ -149,10 +265,12 @@ def _same_component(row, candidate, kind):
     if kind == "content":
         return _content_asset(row) == _content_asset(candidate)
     if kind in {"pages", "deliverables"}:
-        selected = {_normalise(part).replace("home page", "homepage")
-                    for part in candidate["description"].split(", ")}
-        existing = {_normalise(part).replace("home page", "homepage")
-                    for part in row["description"].split(", ")}
+        def _norm_item(part):
+            norm = _normalise(part).replace("homepage", "home")
+            return re.sub(r"\s+pages?$", "", norm) if kind == "pages" else norm
+
+        selected = {_norm_item(part) for part in candidate["description"].split(", ")}
+        existing = {_norm_item(part) for part in row["description"].split(", ")}
         return existing <= selected
     return _same_feature(row, candidate, kind)
 
@@ -225,7 +343,7 @@ def _update_rows(rows, target, candidate):
     ], set()
 
 
-def _apply(analysis, entry):
+def _apply(analysis, entry, today=date.today):
     target = _target(analysis, entry["decision_id"])
     rows = analysis["requirements"]
     history = analysis["clarification_history"]
@@ -241,11 +359,15 @@ def _apply(analysis, entry):
         answer = entry["answer"]
         sources[source_id] = answer
         source = {"source_id": source_id, "quotation": answer, "start": 0, "end": len(answer)}
-        match = _matched_answer(answer, target, _related_rows(rows, target))
+        entry_date = date.fromisoformat(entry["recorded_on"]) if "recorded_on" in entry else today()
+        match, rejection_reason = _matched_answer(
+            answer, target, _related_rows(rows, target), today=lambda: entry_date
+        )
         proof = verify_requirement({**source, "status": "Confirmed" if match else "Unclear"}, sources)
         item.update(
             evidence={**source, "evidence_verification": proof["evidence_verification"]},
-            outcome="Unclear", reason="Relevance or specificity could not be verified by the rules. Review the answer manually.",
+            outcome="Unclear",
+            reason=rejection_reason or "Relevance or specificity could not be verified by the rules. Review the answer manually.",
             attribution="Recorded by the user as provided or approved by the client.",
         )
         if match:
@@ -271,6 +393,27 @@ def _apply(analysis, entry):
                 "client_confirmation": {"confirmed": True, "source_id": source_id, "answer": answer},
             }
             rows, conflicts = _update_rows(rows, target, candidate)
+            if not conflicts and kind == "objective" and candidate.get("project_type") in _LIBRARY["missing"]:
+                existing = {_kind(row) for row in rows if row.get("status") != "Missing"} | {
+                    row.get("decision_id") for row in rows if row.get("decision_id")
+                }
+                next_number = sum(row["id"].startswith("req-") and row["id"][4:].isdigit() for row in rows) + 1
+                for decision, description in _LIBRARY["missing"][candidate["project_type"]].items():
+                    if decision not in existing:
+                        rows.append(verify_requirement({
+                            "id": f"req-{next_number:03d}",
+                            "category": _LIBRARY["categories"][decision],
+                            "decision_id": decision,
+                            "description": description,
+                            "status": "Missing",
+                            "polarity": None,
+                            "reason": "No matching inclusion was found for this decision.",
+                            "source_id": analysis["source_id"],
+                            "quotation": None,
+                            "start": None,
+                            "end": None,
+                        }, sources))
+                        next_number += 1
             item.update(
                 outcome="Conflict" if conflicts else "Confirmed",
                 reason="The answer conflicts with existing evidence. Both sources were retained for review."
@@ -283,19 +426,21 @@ def _apply(analysis, entry):
     }, item)
 
 
-def restore_analysis(text: str, history: list) -> dict:
+def restore_analysis(text: str, history: list, today=date.today) -> dict:
     """Rebuild a workspace from the original request and recorded entries."""
     if not isinstance(history, list) or len(history) > MAX_CLARIFICATIONS:
         raise ClarificationError(f"Provide a history with at most {MAX_CLARIFICATIONS} entries.")
-    entries = [_entry(value) for value in history]
+    entries = [_entry(value, today=today) for value in history]
     analysis = analyse_request(text)
     for entry in entries:
-        analysis = _apply(analysis, entry)
+        analysis = _apply(analysis, entry, today=today)
     return analysis
 
 
-def replay_clarifications(text: str, history: list, update: dict) -> dict:
+def replay_clarifications(text: str, history: list, update: dict, today=date.today) -> dict:
     """Reconstruct analysis from the original request and validated update entries."""
     if not isinstance(history, list) or len(history) >= MAX_CLARIFICATIONS:
         raise ClarificationError(f"Provide a history with fewer than {MAX_CLARIFICATIONS} entries.")
-    return restore_analysis(text, [*history, update])
+    validated_update = _entry(update, today=today)
+    stamped_update = {**validated_update, "recorded_on": today().isoformat()}
+    return restore_analysis(text, [*history, stamped_update], today=today)

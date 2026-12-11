@@ -3,9 +3,14 @@ const SCHEMA_VERSION = 1;
 
 export class WorkspaceDataError extends Error {}
 
+export function normalizeLineEndings(text) {
+    return typeof text === "string" ? text.replace(/\r\n?/g, "\n") : text;
+}
+
 export function hasWorkspaceEdits(analysis, briefText, anyChecked) {
     return Boolean(analysis && (analysis.clarification_history.length
-        || briefText !== analysis.project_brief_text || anyChecked));
+        || normalizeLineEndings(briefText) !== normalizeLineEndings(analysis.project_brief_text)
+        || anyChecked));
 }
 
 function isObject(value) {
@@ -16,17 +21,41 @@ function validText(value, maximum) {
     return typeof value === "string" && value.trim() !== "" && [...value].length <= maximum;
 }
 
+function validIsoDate(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const [year, month, day] = value.split("-").map(Number);
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+    return parsed.getUTCFullYear() === year
+        && parsed.getUTCMonth() === month - 1
+        && parsed.getUTCDate() === day;
+}
+
 function validateEntry(entry, answerLimit) {
     if (!isObject(entry) || !validText(entry.decision_id, 256)) {
         throw new WorkspaceDataError("The saved workspace contains an invalid clarification.");
     }
-    const keys = Object.keys(entry).sort().join(",");
-    if (entry.action === "defer" && keys === "action,decision_id") {
-        return { action: entry.action, decision_id: entry.decision_id };
+    const hasRecordedOn = "recorded_on" in entry;
+    if (hasRecordedOn && !validIsoDate(entry.recorded_on)) {
+        throw new WorkspaceDataError("The saved workspace contains an invalid clarification date.");
     }
-    if (entry.action === "answer" && keys === "action,answer,client_approved,decision_id"
+    const keys = Object.keys(entry).sort().join(",");
+    const deferKeys = hasRecordedOn ? "action,decision_id,recorded_on" : "action,decision_id";
+    if (entry.action === "defer" && keys === deferKeys) {
+        return hasRecordedOn
+            ? { action: entry.action, decision_id: entry.decision_id, recorded_on: entry.recorded_on }
+            : { action: entry.action, decision_id: entry.decision_id };
+    }
+    const answerKeys = hasRecordedOn
+        ? "action,answer,client_approved,decision_id,recorded_on"
+        : "action,answer,client_approved,decision_id";
+    if (entry.action === "answer" && keys === answerKeys
         && entry.client_approved === true && validText(entry.answer, answerLimit)) {
-        return { action: entry.action, decision_id: entry.decision_id, answer: entry.answer, client_approved: true };
+        return hasRecordedOn
+            ? {
+                action: entry.action, decision_id: entry.decision_id,
+                answer: entry.answer, client_approved: true, recorded_on: entry.recorded_on,
+            }
+            : { action: entry.action, decision_id: entry.decision_id, answer: entry.answer, client_approved: true };
     }
     throw new WorkspaceDataError("The saved workspace contains an invalid or unapproved answer.");
 }

@@ -22,7 +22,7 @@
       "page_scope": {
         "label": "Page scope",
         "kind": "pages",
-        "specificity_pattern": "^(?!(?:\\d+|one|two|three|four|five)\\s+pages?$).+"
+        "specificity_pattern": "^(?!(?:(?:\\d+|one|two|three|four|five|some|several|many|few|various)\\s+pages?|yes|no|ok|okay)$).+"
       },
       "software_deliverables": {"label": "Software deliverables", "kind": "deliverables"},
       "main_functionality": {"label": "Main functionality", "kind": "features"},
@@ -42,7 +42,7 @@
         "label": "Booking workflow",
         "kind": "booking_workflow",
         "trigger_rule": "booking",
-        "conflict_patterns": ["(?:approve|manually approved)", "automatically confirmed"]
+        "conflict_patterns": ["(?:approve|manually approved)", "(?:automatically confirmed|confirmed automatically)"]
       },
       "payment_provider": {
         "label": "Payment provider",
@@ -71,9 +71,9 @@
   "context": {
     "uncertainty": "\\b(?:not\\s+(?:sure|certain)|maybe|possibly|perhaps|might|could|if possible|if needed|ideally|around|approximately|roughly|TBD|undecided|unknown|flexible|negotiable)\\b",
     "vagueness": "\\b(?:modern|simple|attractive|sleek|user[- ]friendly|professional[- ]looking|ASAP|as soon as possible|quickly|soon)\\b",
-    "negation": "\\b(?:no|without|exclude[sd]?|omit|not|don['’]t|doesn['’]t|won['’]t|do\\s+not|isn['’]t)\\b",
+    "negation": "\\b(?:no|without|exclude[sd]?|omit|skip(?:ping)?|avoid(?:ing)?|drop(?:ping)?|remove|not|don['’]t|doesn['’]t|won['’]t|do\\s+not|isn['’]t)\\b",
     "question": "\\?\\s*$",
-    "filler": "\\b(?:I|we|it|us|my|our|the|a|an|and|or|with|to|for|of|is|are|be|in|on|build|create|develop|make|need|want|require|include|add|have|deliver|please|budget|hello|hi|thanks|thank you)\\b"
+    "filler": "\\b(?:I|we|it|us|my|our|the|a|an|and|or|with|to|for|of|is|are|be|in|on|actually|build|create|develop|make|need(?:ed|s)?|want(?:ed|s)?|requir(?:e[sd]?|ing)|includ(?:e[sd]?|ing)|add|have|deliver|please|budget|hello|hi|thanks|thank you)\\b"
   },
   "rules": [
     {
@@ -111,12 +111,12 @@
     {
       "id": "booking_workflow",
       "decision": "booking_workflow",
-      "pattern": "\\b(?:(?:staff|admins?|the restaurant)\\s+(?:will |must )?(?:approve|confirm)\\s+(?:each |every |all )?bookings?|(?:customers|guests|users)\\s+(?:can |must |will )?(?:choose|select)\\s+(?:a )?date and time to book|bookings?\\s+(?:are|will be)\\s+(?:automatically confirmed|manually approved))\\b"
+      "pattern": "\\b(?:(?:staff|admins?|the restaurant)\\s+(?:will |must )?(?:approve|confirm)\\s+(?:each |every |all )?bookings?|(?:customers|guests|users)\\s+(?:can |must |will )?(?:choose|select)\\s+(?:a )?date and time to book|bookings?\\s+(?:are|will be)\\s+(?:automatically confirmed|confirmed automatically|manually approved))\\b"
     },
     {
       "id": "payment_provider",
       "decision": "payment_provider",
-      "pattern": "\\b(?:use|integrate)\\s+(?:Stripe|Razorpay|PayPal|Square)\\s+for\\s+(?:online\\s+)?payments?\\b"
+      "pattern": "\\b(?:(?:use|integrate)\\s+(?:Stripe|Razorpay|PayPal|Square)\\s+for\\s+(?:online\\s+)?payments?|(?:Stripe|Razorpay|PayPal)\\b|(?:use|integrate|via|with|skip(?:ping)?|avoid(?:ing)?|drop(?:ping)?|exclude[sd]?|omit|remove|no|not)\\s+Square)\\b"
     },
     {
       "id": "login",
@@ -156,7 +156,7 @@
     {
       "id": "budget",
       "decision": "budget",
-      "pattern": "(?:US\\$|CA\\$|AU\\$|S\\$|[$€£₹¥]|\\b(?:INR|USD|EUR|GBP|CAD|AUD|SGD|AED|JPY|Rs\\.?)(?!\\w))\\s*[0-9]+(?:[,.][0-9]+)*(?:\\s*(?:k|lakh|crore|million)\\b)?|(?<![0-9][,.])\\b[0-9]+(?:[,.][0-9]+)*(?:\\s*(?:k|lakh|crore|million)\\b)?\\s*(?:US\\$|CA\\$|AU\\$|S\\$|[$€£₹¥]|\\b(?:INR|USD|EUR|GBP|CAD|AUD|SGD|AED|JPY|Rs\\.?)(?!\\w))|\\bbudget\\s*(?:is|of|:)?\\s*(?:TBD|undecided|unknown|flexible|negotiable)\\b"
+      "pattern": "(?:US\\$|CA\\$|AU\\$|S\\$|[$€£₹¥]|\\b(?:INR|USD|EUR|GBP|CAD|AUD|SGD|AED|JPY|Rs\\.?)(?!\\w))\\s*[0-9]+(?:[,.][0-9]+)*(?:\\s*(?:k|lakhs?|crores?|million)\\b)?|(?<![0-9][,.])\\b[0-9]+(?:[,.][0-9]+)*(?:\\s*(?:k|lakhs?|crores?|million)\\b)?\\s*(?:US\\$|CA\\$|AU\\$|S\\$|[$€£₹¥]|\\b(?:INR|USD|EUR|GBP|CAD|AUD|SGD|AED|JPY|Rs\\.?|rupees?)(?!\\w))|(?<![0-9][,.])\\b[0-9]+(?:[,.][0-9]+)*\\s*(?:lakhs?|crores?)\\b|\\bfifty\\s+thousand\\s+rupees?\\b|\\bbudget\\s*(?:is|of|:)?\\s*(?:TBD|undecided|unknown|flexible|negotiable)\\b"
     },
     {
       "id": "deadline",

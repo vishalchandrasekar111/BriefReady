@@ -105,3 +105,20 @@ def test_internal_errors_do_not_expose_or_log_request_details(client, monkeypatc
     assert response.get_json() == {"error": "The request could not be analysed. Please try again."}
     assert "private text" not in caplog.text
     assert "Traceback" not in caplog.text
+
+
+def test_analyse_rejects_unexpected_keys_and_non_standard_nan_payloads(client):
+    extra = client.post("/api/analyse", json={"request": RESTAURANT, "clarity_score": 100})
+    assert extra.status_code == 400
+    assert extra.get_json()["error"]
+
+    nan_payload = client.post("/api/analyse", data='{"request": "Build a website.", "x": NaN}', content_type="application/json")
+    assert nan_payload.status_code == 400
+    assert nan_payload.get_json()["error"]
+
+
+def test_script_js_avoids_raw_html_injection_sinks():
+    from pathlib import Path
+    source = (Path(server.__file__).resolve().parent / "static" / "script.js").read_text(encoding="utf-8")
+    for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
+        assert sink not in source

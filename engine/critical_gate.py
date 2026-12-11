@@ -67,19 +67,27 @@ def _conflicting_owners(rows, rule):
 
 def _conflicting(rows, rule):
     polarities = {}
-    values_for_comparison = set()
+    included_values = set()
+    excluded_values = set()
     for row in rows:
         wording = _normalise(_wording(row))
         key = row.get("decision_id") or wording
-        polarities.setdefault(key, set()).add(row.get("polarity"))
+        polarity = row.get("polarity")
+        polarities.setdefault(key, set()).add(polarity)
         value_pattern = rule.get("value_pattern")
         value = re.search(value_pattern, wording) if value_pattern else None
-        values_for_comparison.add(value.group() if value else wording)
+        comparable = value.group() if value else wording
+        if polarity == "inclusion":
+            included_values.add(comparable)
+        elif polarity == "exclusion":
+            excluded_values.add(comparable)
         if row.get("conflicting") is True:
             return True
     if any({"inclusion", "exclusion"} <= values for values in polarities.values()):
         return True
-    if rule.get("compare_values") and len(values_for_comparison) > 1:
+    if rule.get("compare_values") and (
+        len(included_values) > 1 or bool(included_values & excluded_values)
+    ):
         return True
     if rule.get("owner_pattern") and _conflicting_owners(rows, rule):
         return True
@@ -146,13 +154,14 @@ def evaluate_critical_gate(requirements: list[dict]) -> dict:
     ):
         return {
             "status": "Not passed",
+            "status_label": "Cannot evaluate — project type unknown",
             "project_type": None,
             "total_applicable": 0,
             "resolved_count": 0,
             "unresolved_count": 0,
             "decisions": [],
             "requires_manual_review": True,
-            "recommendation": "Confirm the project type before applying a critical requirement profile.",
+            "recommendation": "Confirm whether this is a website or software project before applying a critical requirement profile.",
         }
 
     decisions = []
@@ -178,8 +187,10 @@ def evaluate_critical_gate(requirements: list[dict]) -> dict:
         })
 
     unresolved = sum(item["status"] == "Unresolved" for item in decisions)
+    status = "Not passed" if unresolved else "Passed"
     return {
-        "status": "Not passed" if unresolved else "Passed",
+        "status": status,
+        "status_label": status,
         "project_type": profile,
         "total_applicable": len(decisions),
         "resolved_count": len(decisions) - unresolved,

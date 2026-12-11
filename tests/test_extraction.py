@@ -172,3 +172,64 @@ def test_long_coordinated_list_keeps_the_first_cue_and_deduplicates_scoring():
     assert all(row["status"] == "Unclear" and row["start"] == 0 for row in features)
     assert features[-1]["quotation"] == request_text[:-1]
     assert len(result["clarity_score"]["categories"]["Functional requirements"]["decisions"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("request_text", "expected", "expected_review"),
+    [
+        ("I want online payments, actually skip Razorpay",
+         [("online payments", "Confirmed", "inclusion"),
+          ("Razorpay", "Confirmed", "exclusion")], []),
+        ("Use Stripe for online payments, actually skip Stripe.",
+         [("Use Stripe for online payments", "Unclear", "inclusion"),
+          ("Stripe", "Unclear", "exclusion")], []),
+        ("No Stripe, use PayPal for online payments.",
+         [("Stripe", "Confirmed", "exclusion"),
+          ("use PayPal for online payments", "Confirmed", "inclusion")], []),
+        ("Build a website with online payments, not Stripe, and user login.",
+         [("website", "Confirmed", "inclusion"),
+          ("online payments", "Confirmed", "inclusion"),
+          ("Stripe", "Confirmed", "exclusion"),
+          ("user login", "Confirmed", "inclusion")], []),
+        ("No mobile app needed",
+         [("mobile app", "Confirmed", "exclusion")], []),
+        ("Build a restaurant website with online table booking, skip online payments.",
+         [("restaurant website", "Confirmed", "inclusion"),
+          ("online table booking", "Confirmed", "inclusion"),
+          ("online payments", "Confirmed", "exclusion")], []),
+        ("We want user login, avoid live chat.",
+         [("user login", "Confirmed", "inclusion"),
+          ("live chat", "Confirmed", "exclusion")], []),
+        ("Build a website with a homepage, skip the blog page.",
+         [("website", "Confirmed", "inclusion"),
+          ("homepage", "Confirmed", "inclusion"),
+          ("blog page", "Confirmed", "exclusion")], []),
+        ("Budget is Rs. 15,000, maybe 20,000",
+         [("Rs. 15,000", "Unclear", "inclusion")], ["20,000"]),
+        ("Budget is Rs. 15,000, maybe 20,000, and deliver within 3 weeks.",
+         [("Rs. 15,000", "Unclear", "inclusion"),
+          ("within 3 weeks", "Confirmed", "inclusion")], ["20,000, and deliver"]),
+        ("Deliver by 2026-12-20 or maybe 2026-12-25.",
+         [("by 2026-12-20", "Unclear", "inclusion")], ["2026-12-25"]),
+    ],
+)
+def test_compound_negations_and_hedged_alternatives(request_text, expected, expected_review):
+    result = analyse_request(request_text)
+    extracted = [
+        (row["description"], row["status"], row["polarity"])
+        for row in result["requirements"]
+        if row["status"] != "Missing"
+    ]
+    assert extracted == expected
+    assert [item["quotation"] for item in result["manual_review"]] == expected_review
+
+
+def test_markup_and_email_angles_stay_verbatim_in_manual_review():
+    text = "Contact <client@domain.com> or <script>alert(1)</script> for details."
+    result = analyse_request(text)
+    assert result["original_request"] == text
+    assert [item["quotation"] for item in result["manual_review"]] == [
+        "Contact <client@domain.com> or <script>alert(1)</script> for details"
+    ]
+    item = result["manual_review"][0]
+    assert text[item["start"]:item["end"]] == item["quotation"]

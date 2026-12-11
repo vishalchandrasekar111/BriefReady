@@ -64,8 +64,11 @@ def test_restore_is_identical_to_live_analysis_and_does_not_duplicate_history(cl
     assert initial["clarity_timeline"][0]["entry_id"] is None
     live = client.post("/api/clarify", json={"request": text, "history": ENTRIES[:-1], "update": ENTRIES[-1]})
     assert live.status_code == 200
-    restored = restore(client, ENTRIES, text)
-    assert restored == live.get_json() == restore(client, ENTRIES, text)
+    live_json = live.get_json()
+    live_entries = [item["entry"] for item in live_json["clarification_history"]]
+    restored = restore(client, live_entries, text)
+    assert restored == live_json == restore(client, live_entries, text)
+    assert restore(client, ENTRIES, text)["clarity_score"] == live_json["clarity_score"]
     assert restored["original_request"] == text
     assert len(restored["clarification_history"]) == len(ENTRIES)
     row = next(row for row in restored["requirements"] if row.get("clarification_decision_id") == "page_scope")

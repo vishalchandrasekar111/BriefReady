@@ -42,12 +42,12 @@ def _score_decision(requirements: list[dict]) -> tuple[str, Fraction, bool]:
     polarities = {
         row.get("polarity") for row in usable if row["status"] != "Missing"
     }
-    confirmed_values = {
+    decision_values = {
         _normalise(row["decision_value"])
         for row in usable
-        if row["status"] == "Confirmed" and row.get("decision_value")
+        if row["status"] != "Missing" and row.get("decision_value")
     }
-    conflicting = {"inclusion", "exclusion"} <= polarities or len(confirmed_values) > 1
+    conflicting = {"inclusion", "exclusion"} <= polarities or len(decision_values) > 1
     status = max((row["status"] for row in usable), key=_STATUS_VALUES.__getitem__)
     if conflicting:
         status = "Unclear"

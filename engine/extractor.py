@@ -28,8 +28,8 @@ _CONTEXT = {
 _BOUNDARY = re.compile(
     r"[!?;\r\n]+|(?<!\bRs)(?<!\bMr)(?<!\bMs)\.(?=\s|$)"
     r"|\b(?:but|however)\b"
-    r"|\b(?:and|or)\s+(?=(?:I|we|you|the client|the developer|maybe|possibly|"
-    r"perhaps|no|not|without|exclude|include|add|omit)\b)",
+    r"|\b(?:and|or)\s+(?=(?:I|we|you|the client|the developer|"
+    r"no|not|without|exclude|include|add|omit|skip|avoid|drop|remove)\b)",
     re.IGNORECASE,
 )
 _CONTINUATION = re.compile(
@@ -37,12 +37,23 @@ _CONTINUATION = re.compile(
     re.IGNORECASE,
 )
 _TRAILING_HEDGE = re.compile(
-    r"\s*[,(-]?\s*(?:maybe|possibly|if possible|if needed)\b",
+    r"(?:,?\s*\bor\b)?\s*[,(-]?\s*(?:maybe|possibly|perhaps|if possible|if needed)\b",
     re.IGNORECASE,
 )
+_TRAILING_CONNECTOR = re.compile(r"\s*(?:(?:a|an|the|with|for|to|of)\s+)*", re.IGNORECASE)
+_PAYMENT_PROVIDER_NAME = re.compile(r"\b(?:Stripe|Razorpay|PayPal|Square)\b", re.IGNORECASE)
 _BUDGET_CONTEXT = re.compile(
     r"\b(?:budget|project cost|spend|afford|allocated|"
     r"(?:I|we|(?:the\s+)?client)\s+(?:(?:will|can|could|would)\s+)?pay)\b",
+    re.IGNORECASE,
+)
+_CURRENCY_MARKER = re.compile(
+    r"(?:US\$|CA\$|AU\$|S\$|[$€£₹¥]|\b(?:INR|USD|EUR|GBP|CAD|AUD|SGD|AED|JPY|Rs\.?|rupees?)(?!\w))",
+    re.IGNORECASE,
+)
+_NON_PROJECT_PRICE = re.compile(
+    r"\b(?:hosting|domain|shipping|fee|costing|costs?|maintenance|support)"
+    r"(?:\s+(?:is|of|for|at|costing|costs?))?\s+$",
     re.IGNORECASE,
 )
 _USER_ACTIVITY = re.compile(
@@ -52,6 +63,17 @@ _USER_ACTIVITY = re.compile(
     re.IGNORECASE,
 )
 _PROJECT_DELIVERY = re.compile(r"\b(?:deadline|deliver(?:ed|y)?|launch|ship|go live)\b", re.IGNORECASE)
+_TRAILING_DECISION_CONTEXT = {
+    "budget": re.compile(
+        r"(?:(?:\s*[,:-]\s*|\s+)(?:(?:my|our|the)\s+)?(?:budget|project cost)(?:\s+(?:is|of|for))?|"
+        r"(?:\s*[,:-]\s*|\s+)for)\s*[:\-]?\s*$",
+        re.IGNORECASE,
+    ),
+    "deadline": re.compile(
+        r"(?:\s*[,:-]\s*|\s+)(?:(?:the)\s+)?deadline(?:\s+is)?\s*[:\-]?\s*$",
+        re.IGNORECASE,
+    ),
+}
 _MONEY_ONLY = re.compile(r"^[\s:–-]*$")
 _SINGLE_DECISIONS = {"budget", "deadline"}
 
@@ -110,12 +132,21 @@ def _feature_key(wording):
 def _budget_match(match):
     clause = match.string
     prefix = clause[:match.start()]
+    suffix = clause[match.end():]
     if _USER_ACTIVITY.search(prefix) and not re.search(r"\b(?:budget|project cost)\b", prefix, re.IGNORECASE):
         return False
-    return (
-        _BUDGET_CONTEXT.search(clause[:match.end()])
-        or _MONEY_ONLY.fullmatch(clause[:match.start()] + clause[match.end():])
-    )
+    if _NON_PROJECT_PRICE.search(prefix) and not re.search(r"\b(?:budget|project cost)\b", prefix, re.IGNORECASE):
+        return False
+    if _BUDGET_CONTEXT.search(clause[:match.end()]) or re.match(
+        r"\s+(?:budget|project cost)\b", suffix, re.IGNORECASE
+    ):
+        return True
+    has_currency = bool(_CURRENCY_MARKER.search(match.group()))
+    if not has_currency:
+        return False
+    if re.search(r"\bfor\s+$", prefix, re.IGNORECASE):
+        return True
+    return bool(_MONEY_ONLY.fullmatch(prefix + suffix))
 
 
 def _deadline_match(match):
@@ -124,14 +155,22 @@ def _deadline_match(match):
     )
 
 
-def _review_gap(text, source_id, start, end, review):
+def _review_gap(text, source_id, start, end, review, next_decision=None):
     gap = text[start:end]
+    context_pattern = _TRAILING_DECISION_CONTEXT.get(next_decision)
+    if context_pattern:
+        trailing_ctx = context_pattern.search(gap)
+        if trailing_ctx:
+            end = start + trailing_ctx.start()
+            gap = text[start:end]
     # Retain the original gap in output. Remove filler only when checking if
     # any usable words remain in the gap.
     if not re.search(r"\w", _CONTEXT["filler"].sub("", gap)):
         return
     leading = len(gap) - len(gap.lstrip(" \t,:-"))
     trailing = len(gap.rstrip(" \t,:-"))
+    if leading >= trailing:
+        return
     review.append({
         "status": "Not analysed — requires manual review",
         **_evidence(text, source_id, start + leading, start + trailing),
@@ -167,6 +206,7 @@ def extract_request(text: str, source_id: str = "client_request") -> dict:
         ]
         previous_end = 0
         context_start = 0
+        previous_decision = None
         list_cues = {}
         question = bool(_CONTEXT["question"].search(clause))
         for index, (match, rule) in enumerate(matches):
@@ -177,8 +217,15 @@ def extract_request(text: str, source_id: str = "client_request") -> dict:
                 for name, cue in _local_cues(clause[context_start:end]).items()
             }
             # Reuse the first cue positions for coordinated items without rescanning the list.
-            if _CONTINUATION.fullmatch(clause[context_start:start]):
-                cues.update(list_cues)
+            gap = clause[context_start:start]
+            if _CONTINUATION.fullmatch(gap):
+                explicit_inclusion = re.match(r"(?:use|integrate|include|add|prefer)\b", match.group(), re.IGNORECASE)
+                for cue_name, cue_pos in list_cues.items():
+                    if cue_name == "negation" and (
+                        explicit_inclusion or ("," in gap and previous_decision != rule["decision"])
+                    ):
+                        continue
+                    cues.setdefault(cue_name, cue_pos)
             list_cues = cues.copy()
             # A design adjective before a project type is a separate decision.
             if rule["decision"] == "objective":
@@ -187,8 +234,11 @@ def extract_request(text: str, source_id: str = "client_request") -> dict:
                 cues["question"] = True
             suffix = clause[end:following_start]
             trailing_cue = _TRAILING_HEDGE.match(suffix)
-            # A trailing hedge belongs to this match only at the end of a clause.
-            if trailing_cue and index == len(matches) - 1:
+            # A trailing hedge belongs to this match at clause end, or when non-filler text separates it from the next match.
+            if trailing_cue and (
+                index == len(matches) - 1
+                or not _TRAILING_CONNECTOR.fullmatch(suffix[trailing_cue.end():])
+            ):
                 cues.setdefault("uncertainty", end)
                 end += trailing_cue.end()
 
@@ -218,16 +268,24 @@ def extract_request(text: str, source_id: str = "client_request") -> dict:
                 key = _feature_key(match.group())
                 requirement["decision_id"] = f"feature:{key}"
                 by_feature.setdefault(key, []).append(requirement)
+            if rule["decision"] == "payment_provider":
+                provider = _PAYMENT_PROVIDER_NAME.search(match.group())
+                if provider:
+                    key = provider.group().casefold()
+                    requirement["decision_id"] = f"payment_provider:{key}"
+                    requirement["decision_value"] = provider.group()
+                    by_feature.setdefault(f"payment_provider:{key}", []).append(requirement)
             if not exclusion:
                 seen.add(rule["decision"])
                 if "project_type" in rule:
                     project_types.add(rule["project_type"])
 
             _review_gap(text, source_id, clause_start + previous_end,
-                        clause_start + max(previous_end, evidence_start), review)
+                        clause_start + max(previous_end, evidence_start), review, rule["decision"])
             previous_end = evidence_end
             if rule["decision"] != "design":
                 context_start = end
+                previous_decision = rule["decision"]
 
         _review_gap(text, source_id, clause_start + previous_end, clause_end, review)
 

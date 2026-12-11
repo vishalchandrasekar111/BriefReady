@@ -17,8 +17,8 @@ Phase 10 tested the existing Round 2 workflow on the local release candidate. Th
 
 | Suite | Baseline | Final |
 | --- | ---: | ---: |
-| Python | 172 passed | 201 passed |
-| JavaScript | 6 passed | 7 passed |
+| Python | 172 passed | 263 passed (1 POSIX-only skipped) |
+| JavaScript | 6 passed | 8 passed |
 
 From the project root, run:
 

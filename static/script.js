@@ -1,4 +1,6 @@
-import { createWorkspaceStorage, hasWorkspaceEdits, WorkspaceDataError } from "./workspace_storage.mjs";
+import {
+    createWorkspaceStorage, hasWorkspaceEdits, normalizeLineEndings, WorkspaceDataError,
+} from "./workspace_storage.mjs";
 
 const example = "Build a modern restaurant website with online table booking. My budget is ₹15,000. I need it ASAP.";
 const get = (id) => document.getElementById(id);
@@ -141,7 +143,7 @@ function renderTimeline(points) {
         const item = element("li");
         const gate = point.total_applicable
             ? `Critical gate · ${point.gate_status} · ${point.resolved_count} of ${point.total_applicable} resolved`
-            : `Critical gate · ${point.gate_status} · no applicable profile`;
+            : "Critical gate · Cannot evaluate — project type unknown";
         item.append(element("strong", `${point.label} · ${point.clarity_percentage}%`),
             element("span", index ? `${point.outcome} · ${gate}` : gate, "muted small"));
         list.append(item);
@@ -183,9 +185,12 @@ function renderOverview(result) {
     }));
 
     const gateStatus = get("gate-status");
-    gateStatus.className = `badge ${gate.status === "Passed" ? "good" : "bad"}`;
-    gateStatus.textContent = gate.status;
-    get("gate-counts").textContent = `${gate.resolved_count} of ${gate.total_applicable} resolved · ${gate.unresolved_count} unresolved`;
+    const gateTone = gate.status === "Passed" ? "good" : (gate.requires_manual_review ? "warn" : "bad");
+    gateStatus.className = `badge ${gateTone}`;
+    gateStatus.textContent = gate.status_label ?? gate.status;
+    get("gate-counts").textContent = gate.requires_manual_review
+        ? "Project type not confirmed — website or software profile required."
+        : `${gate.resolved_count} of ${gate.total_applicable} resolved · ${gate.unresolved_count} unresolved`;
     const progress = get("gate-progress");
     progress.max = gate.total_applicable || 1;
     progress.value = gate.resolved_count;
@@ -469,11 +474,11 @@ function saveWorkspace() {
         workspaceStatus(savedAvailable ? "The previous saved copy is intact." : "Enter a request to save this workspace.");
         return;
     }
-    const current = analysis?.original_request.replace(/\r\n?/g, "\n") === input.value ? analysis : null;
+    const current = normalizeLineEndings(analysis?.original_request) === input.value ? analysis : null;
     const snapshot = {
         request: current?.original_request ?? input.value,
         history: current?.clarification_history.map((record) => record.entry) ?? [],
-        edited_brief: current && brief.value !== current.project_brief_text ? brief.value : null,
+        edited_brief: current && brief.value !== normalizeLineEndings(current.project_brief_text) ? brief.value : null,
         checked_ids: current?.deliverables_checklist.filter((item) => get(item.id)?.checked).map((item) => item.id) ?? [],
     };
     try {
@@ -567,10 +572,10 @@ async function restoreWorkspace() {
     }
 }
 
-function setClarificationLoading(loading) {
+function setClarificationLoading(loading, statusMessage = "") {
     get("clarifications").setAttribute("aria-busy", String(loading));
     for (const button of document.querySelectorAll("[data-clarification-submit]")) button.disabled = loading;
-    setLoading(loading, loading ? "Updating the analysis…" : "Analysis complete.");
+    setLoading(loading, loading ? "Updating the analysis…" : statusMessage);
 }
 
 async function applyClarification(update, showError) {
@@ -582,6 +587,7 @@ async function applyClarification(update, showError) {
     status.textContent = update.action === "defer" ? "Deferring decision…" : "Recording client answer…";
     showError();
     setClarificationLoading(true);
+    let completionMessage = "";
     try {
         const response = await fetch(form.dataset.clarifyEndpoint, {
             method: "POST",
@@ -600,7 +606,7 @@ async function applyClarification(update, showError) {
             showError(result.error ?? "The clarification could not be recorded.");
             return;
         }
-        const edited = brief.value !== current.project_brief_text;
+        const edited = brief.value !== normalizeLineEndings(current.project_brief_text);
         const checked = new Set(current.deliverables_checklist.filter((item) => get(item.id)?.checked).map((item) => item.id));
         render(result, { checked, brief: edited ? brief.value : undefined });
         if (edited) {
@@ -609,6 +615,7 @@ async function applyClarification(update, showError) {
         const record = result.clarification_history.at(-1);
         status.textContent = record.reason;
         status.focus({ preventScroll: true });
+        completionMessage = "Analysis complete.";
         saveWorkspace();
     } catch {
         if (pending !== controller) return;
@@ -617,7 +624,7 @@ async function applyClarification(update, showError) {
     } finally {
         if (pending === controller) {
             pending = null;
-            setClarificationLoading(false);
+            setClarificationLoading(false, completionMessage);
         }
     }
 }
@@ -649,7 +656,7 @@ form.addEventListener("submit", async (event) => {
         const result = await response.json();
         if (pending !== controller || input.value !== text) return;
         if (!response.ok) {
-            setError(result.error ?? "The request could not be analysed.");
+            setError(result.error ?? "The request could not be analysed.", response.status === 400 || response.status === 413);
             setLoading(false);
             return;
         }
@@ -735,7 +742,8 @@ get("toggle-questions").addEventListener("click", () => {
     get("questions-feedback").textContent = "";
 });
 get("reset-brief").addEventListener("click", () => {
-    if (brief.value !== analysis.project_brief_text
+    if (!analysis) return;
+    if (brief.value !== normalizeLineEndings(analysis.project_brief_text)
         && !window.confirm("Replace your edited brief with the generated brief?")) return;
     brief.value = analysis.project_brief_text;
     get("brief-feedback").textContent = "Generated brief restored.";
@@ -774,6 +782,7 @@ async function copyText(text, feedbackId, label) {
 
 get("copy-brief").addEventListener("click", () => copyText(brief.value, "brief-feedback", "Brief"));
 get("copy-questions").addEventListener("click", () => {
+    if (!analysis) return;
     const text = showAllQuestions
         ? visibleQuestions().map((item, index) => [
             `${index + 1}. [${item.priority}] ${item.question}`,
@@ -783,8 +792,9 @@ get("copy-questions").addEventListener("click", () => {
     return copyText(text, "questions-feedback", "Questions");
 });
 get("copy-checklist").addEventListener("click", () => {
+    if (!analysis) return;
     const text = analysis.deliverables_checklist.map((item) =>
-        `- [${get(item.id).checked ? "x" : " "}] ${item.description}`).join("\n");
+        `- [${get(item.id)?.checked ? "x" : " "}] ${item.description}`).join("\n");
     return copyText(text, "checklist-feedback", "Checklist");
 });
 

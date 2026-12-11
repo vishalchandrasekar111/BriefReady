@@ -344,7 +344,7 @@ Clarification request example:
 }
 ```
 
-Use `decision_id` from the returned question data. Populate `history` with the `entry` object from each prior `clarification_history` record, in order. A deferral uses an update such as `{"action":"defer","decision_id":"page_scope"}`. Restoration accepts exactly `request` and `history`. An empty history restores the initial analysis.
+Use `decision_id` from the returned question data. Populate `history` with the `entry` object from each prior `clarification_history` record, in order. When a new update is recorded via `/api/clarify`, the server stamps its `entry` with `recorded_on` (`YYYY-MM-DD`); during `/api/clarify` replay and `/api/restore`, date validation checks each entry against its own `recorded_on` (legacy entries without `recorded_on` fall back to the server's current date, and invalid or future `recorded_on` values return HTTP 400). A deferral uses an update such as `{"action":"defer","decision_id":"page_scope"}`. Restoration accepts exactly `request` and `history`. An empty history restores the initial analysis.
 
 All three analysis endpoints share the same response structure. It includes `original_request`, `source_id`, `sources`, `requirements`, `manual_review`, `clarification_history`, `clarity_score`, `clarity_progress`, `clarity_timeline`, `critical_gate`, `project_brief`, `project_brief_text`, `deliverables_checklist` and `clarifications`. The initial response has an empty clarification history and one timeline point. `GET /health` returns HTTP 200 with `{"status":"ok"}`.
 
@@ -424,14 +424,14 @@ node --test tests/test_workspace_storage.mjs
 
 Linux/macOS: substitute `.venv/bin/python` for the Python executable.
 
-Local results as of 10 December 2026:
+Local results as of 11 December 2026:
 
 | Check | Result |
 | --- | --- |
-| Python suite on Windows, Python 3.10.11 and 3.14.10 | 204 passed and 1 POSIX-only test skipped on each version |
-| JavaScript suite | 7 passed |
-| Total passing tests across the two suites (not double-counting Python versions) | 211 |
-| Labelled release-candidate scenarios | 24 passed after fixes |
+| Python suite on Windows | 263 passed and 1 POSIX-only test skipped (264 collected) |
+| JavaScript suite | 8 passed |
+| Total passing tests across the two suites | 271 |
+| Labelled release-candidate scenarios | 24 passed |
 | Phase 10 local browser checks | Headless Chrome 158.0.8127.108 and Edge 158.0.4370.61 at 1440, 768 and 390 px |
 | Dependency and whitespace checks | Passed, with Windows line-ending notices |
 
@@ -524,6 +524,7 @@ Current limitations:
 - One saved workspace per browser origin/profile, 20 history entries and 600 characters per answer; restoration needs a reachable backend.
 - Free hosting cold starts and limited compute can affect responsiveness. Concurrent load testing is not established.
 - Generic and specific mentions of the same website can appear as separate deliverables. Generic wording can leave scope unresolved, and unsupported booking workflow or mobile acceptance phrasing can require manual review.
+- **Known limitations:** Relative calendar references (such as *"next Friday"* or *"end of month"*) and general spelled-out currency amounts (beyond *"fifty thousand rupees"*) are not automatically resolved and are retained for manual review.
 
 ### Proposed Round 3 improvements (not implemented)
 

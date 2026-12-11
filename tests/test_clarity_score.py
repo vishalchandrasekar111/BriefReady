@@ -216,3 +216,20 @@ def test_actual_restaurant_analysis_and_verified_evidence():
     ])
     assert result["overall_percentage"] == 46.25
     assert len(result["categories"]["Budget"]["decisions"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "category"),
+    [
+        ("Budget is Rs. 15,000, maybe Rs. 20,000.", "Budget"),
+        ("Budget is Rs. 15,000 or maybe Rs. 20,000.", "Budget"),
+        ("Deliver by 2026-12-20, maybe by 2026-12-25.", "Deadline"),
+    ],
+)
+def test_hedged_alternative_values_prevent_full_clarity_credit(text, category):
+    result = analyse_request(text)["clarity_score"]["categories"][category]
+    [item] = result["decisions"]
+    assert item["status"] == "Unclear"
+    assert item["value"] == 0.5
+    assert item["conflicting"]
+    assert result["clarity"] == 0.5

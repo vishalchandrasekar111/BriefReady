@@ -78,6 +78,8 @@ def _project_payload():
 @app.post("/api/analyse")
 def analyse():
     payload = _project_payload()
+    if set(payload) != {"request"}:
+        raise ApiInputError("Send only the project request.")
     try:
         return jsonify(analyse_request(payload["request"]))
     except Exception:

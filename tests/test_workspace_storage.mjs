@@ -89,10 +89,30 @@ test("clear removes only BriefReady's workspace key", () => {
 });
 
 test("replacing a request needs confirmation when it would discard work", () => {
-    const analysis = { project_brief_text: "Generated brief", clarification_history: [] };
+    const analysis = { project_brief_text: "Generated brief\r\nOriginal line", clarification_history: [] };
     assert.equal(hasWorkspaceEdits(null, "", false), false);
-    assert.equal(hasWorkspaceEdits(analysis, "Generated brief", false), false);
+    assert.equal(hasWorkspaceEdits(analysis, "Generated brief\r\nOriginal line", false), false);
+    assert.equal(hasWorkspaceEdits(analysis, "Generated brief\nOriginal line", false), false);
     assert.equal(hasWorkspaceEdits(analysis, "Edited brief", false), true);
-    assert.equal(hasWorkspaceEdits(analysis, "Generated brief", true), true);
-    assert.equal(hasWorkspaceEdits({ ...analysis, clarification_history: [{}] }, "Generated brief", false), true);
+    assert.equal(hasWorkspaceEdits(analysis, "Generated brief\nOriginal line", true), true);
+    assert.equal(hasWorkspaceEdits({ ...analysis, clarification_history: [{}] }, "Generated brief\nOriginal line", false), true);
+});
+
+test("history entries preserve valid recorded_on ISO dates and reject invalid ones", () => {
+    const { storage } = fixture();
+    const withDates = {
+        ...snapshot,
+        history: [
+            { ...snapshot.history[0], recorded_on: "2026-12-11" },
+            { ...snapshot.history[1], recorded_on: "2026-12-11" },
+        ],
+    };
+    storage.write(withDates);
+    assert.deepEqual(storage.read(), { schema_version: 1, ...withDates });
+    for (const badDate of ["2026-02-30", "11/12/2026", "not-a-date", 123]) {
+        assert.throws(
+            () => storage.write({ ...snapshot, history: [{ ...snapshot.history[0], recorded_on: badDate }] }),
+            WorkspaceDataError,
+        );
+    }
 });

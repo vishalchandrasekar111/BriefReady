@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 import pytest
 
@@ -44,7 +45,10 @@ def test_sequential_restaurant_clarifications_recalculate_every_view(client):
     for decision, text, score, count in steps:
         update = answer(decision, text)
         result = clarify(client, update, entries)
-        entries.append(update)
+        recorded_entry = result["clarification_history"][-1]["entry"]
+        assert recorded_entry["recorded_on"] == date.today().isoformat()
+        assert {k: v for k, v in recorded_entry.items() if k != "recorded_on"} == update
+        entries.append(recorded_entry)
         assert result["original_request"] == RESTAURANT
         assert result["clarity_progress"] == {
             "initial_percentage": 56.25, "current_percentage": score,
@@ -244,3 +248,26 @@ def test_malformed_json_and_unexpected_failure_do_not_expose_answers(client, mon
     assert response.status_code == 500
     assert "private client answer" not in response.get_data(as_text=True)
     assert "private client answer" not in caplog.text
+
+
+def test_follow_up_exclusion_detects_conflict_with_originally_confirmed_feature(client):
+    request = "Build a restaurant website with online payments. Maybe add user login."
+    first = answer("main_functionality", "Add user login.")
+    accepted = clarify(client, first, text=request)
+    assert accepted["clarification_history"][-1]["outcome"] == "Confirmed"
+
+    contradiction = clarify(client, answer("main_functionality", "No online payments."), [first], text=request)
+    assert contradiction["clarification_history"][-1]["outcome"] == "Conflict"
+    payments = next(row for row in contradiction["requirements"] if row.get("decision_id") == "feature:online payment")
+    assert payments["status"] == "Unclear"
+    assert payments["conflicting"]
+    assert len([row for row in contradiction["requirements"] if row.get("decision_id") == "feature:online payment"]) == 1
+
+
+def test_clarifying_project_type_adds_profile_specific_missing_decisions(client):
+    request = "Automate our customer workflow."
+    result = clarify(client, answer("project_type", "Build a restaurant website."), text=request)
+    assert result["critical_gate"]["project_type"] == "website"
+    missing = {row.get("decision_id") for row in result["requirements"] if row["status"] == "Missing"}
+    assert {"pages", "content", "hosting", "features", "deadline", "budget", "acceptance"} <= missing
+    assert "hosting" in {q["decision_id"] for q in result["clarifications"]["all_questions"]}

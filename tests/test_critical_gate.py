@@ -199,3 +199,31 @@ def test_recorded_client_answer_must_have_provenance_and_specificity(confirmed, 
         "client_confirmation": {"confirmed": confirmed, "source_id": "client-reply-1", "answer": answer},
     })
     assert by_id(evaluate_critical_gate(rows))["delivery_deadline"]["status"] == expected
+
+
+def test_excluded_provider_does_not_conflict_with_selected_provider_or_resolve_alone():
+    passed = analyse_request(
+        WEBSITE + " Add online payments. No Stripe, use PayPal for online payments."
+    )["critical_gate"]
+    assert passed["status"] == "Passed"
+    assert by_id(passed)["payment_provider"]["status"] == "Resolved"
+
+    excluded_only = analyse_request(
+        WEBSITE + " Add online payments, actually skip Razorpay."
+    )["critical_gate"]
+    assert excluded_only["status"] == "Not passed"
+    assert by_id(excluded_only)["payment_provider"]["status"] == "Unresolved"
+
+    contradiction = analyse_request(
+        WEBSITE + " Use Stripe for online payments, actually skip Stripe."
+    )["critical_gate"]
+    assert contradiction["status"] == "Not passed"
+    assert by_id(contradiction)["payment_provider"]["status"] == "Unresolved"
+
+
+def test_confirmed_automatically_wording_triggers_workflow_contradiction():
+    gate = analyse_request(
+        WEBSITE + " Add online table booking. Staff approve each booking. Bookings are confirmed automatically."
+    )["critical_gate"]
+    assert gate["status"] == "Not passed"
+    assert "contradiction" in by_id(gate)["booking_workflow"]["reason"]
