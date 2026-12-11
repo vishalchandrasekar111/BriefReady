@@ -51,9 +51,15 @@ _CURRENCY_MARKER = re.compile(
     r"(?:US\$|CA\$|AU\$|S\$|[$€£₹¥]|\b(?:INR|USD|EUR|GBP|CAD|AUD|SGD|AED|JPY|Rs\.?|rupees?)(?!\w))",
     re.IGNORECASE,
 )
-_NON_PROJECT_PRICE = re.compile(
-    r"\b(?:hosting|domain|shipping|fee|costing|costs?|maintenance|support)"
-    r"(?:\s+(?:is|of|for|at|costing|costs?))?\s+$",
+_NON_PROJECT_COST_WORD = re.compile(
+    r"\b(?:hosting|domain|maintenance|support|shipping|fees?|subscription|renewal|"
+    r"SEO|ads|monthly|yearly|per\s+month|costing)\b",
+    re.IGNORECASE,
+)
+_TRAILING_NON_PROJECT_COST = re.compile(
+    r"^\s*(?:(?:for|on)\s+(?:a\s+|the\s+)?(?:hosting|domain|maintenance|support|shipping|"
+    r"fees?|subscription|renewal|SEO|ads)\b|(?:a|per)\s+(?:month|year|booking|user|item)\b|"
+    r"(?:monthly|yearly|per\s+month|shipping\s+fee)\b)",
     re.IGNORECASE,
 )
 _USER_ACTIVITY = re.compile(
@@ -129,24 +135,31 @@ def _feature_key(wording):
     return re.sub(r"\bpayments$", "payment", " ".join(wording.casefold().split()))
 
 
-def _budget_match(match):
+def _budget_match(match, previous_budget_end=0):
     clause = match.string
-    prefix = clause[:match.start()]
-    suffix = clause[match.end():]
-    if _USER_ACTIVITY.search(prefix) and not re.search(r"\b(?:budget|project cost)\b", prefix, re.IGNORECASE):
+    start, end = match.span()
+    local_prefix = clause[previous_budget_end:start]
+    suffix = clause[end:]
+    if _TRAILING_NON_PROJECT_COST.match(suffix):
         return False
-    if _NON_PROJECT_PRICE.search(prefix) and not re.search(r"\b(?:budget|project cost)\b", prefix, re.IGNORECASE):
+    budget_cues = list(_BUDGET_CONTEXT.finditer(clause[previous_budget_end:end]))
+    anchor = budget_cues[-1].end() if budget_cues else 0
+    between = clause[previous_budget_end + anchor:start] if anchor <= len(local_prefix) else ""
+    if _USER_ACTIVITY.search(between):
         return False
-    if _BUDGET_CONTEXT.search(clause[:match.end()]) or re.match(
-        r"\s+(?:budget|project cost)\b", suffix, re.IGNORECASE
-    ):
+    if re.match(r"\s+(?:budget|project cost)\b", suffix, re.IGNORECASE):
+        immediate_phrase = re.split(r"[,;]|\b(?:and|with|plus)\b", local_prefix, flags=re.IGNORECASE)[-1]
+        return not _NON_PROJECT_COST_WORD.search(immediate_phrase)
+    if _NON_PROJECT_COST_WORD.search(between):
+        return False
+    if budget_cues or previous_budget_end > 0:
         return True
     has_currency = bool(_CURRENCY_MARKER.search(match.group()))
     if not has_currency:
         return False
-    if re.search(r"\bfor\s+$", prefix, re.IGNORECASE):
+    if re.search(r"\bfor\s+$", local_prefix, re.IGNORECASE):
         return True
-    return bool(_MONEY_ONLY.fullmatch(prefix + suffix))
+    return bool(_MONEY_ONLY.fullmatch(local_prefix + suffix))
 
 
 def _deadline_match(match):
@@ -198,12 +211,16 @@ def extract_request(text: str, source_id: str = "client_request") -> dict:
 
     for clause_start, clause_end in _clauses(text):
         clause = text[clause_start:clause_end]
-        matches = [
-            (match, rule)
-            for match, rule in _matches(clause)
-            if rule["decision"] != "budget" or _budget_match(match)
-            if rule["decision"] != "deadline" or _deadline_match(match)
-        ]
+        matches = []
+        previous_budget_end = 0
+        for match, rule in _matches(clause):
+            if rule["decision"] == "budget":
+                if not _budget_match(match, previous_budget_end):
+                    continue
+                previous_budget_end = match.end()
+            elif rule["decision"] == "deadline" and not _deadline_match(match):
+                continue
+            matches.append((match, rule))
         previous_end = 0
         context_start = 0
         previous_decision = None

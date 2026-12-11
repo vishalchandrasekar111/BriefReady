@@ -1,10 +1,9 @@
 import json
-from datetime import date
 
 import pytest
 
 import app as server
-from engine.clarification_updates import MAX_ANSWER_LENGTH, MAX_CLARIFICATIONS
+from engine.clarification_updates import MAX_ANSWER_LENGTH, MAX_CLARIFICATIONS, _today
 
 
 RESTAURANT = (
@@ -46,7 +45,7 @@ def test_sequential_restaurant_clarifications_recalculate_every_view(client):
         update = answer(decision, text)
         result = clarify(client, update, entries)
         recorded_entry = result["clarification_history"][-1]["entry"]
-        assert recorded_entry["recorded_on"] == date.today().isoformat()
+        assert recorded_entry["recorded_on"] == _today().isoformat()
         assert {k: v for k, v in recorded_entry.items() if k != "recorded_on"} == update
         entries.append(recorded_entry)
         assert result["original_request"] == RESTAURANT

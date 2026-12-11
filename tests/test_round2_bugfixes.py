@@ -1,10 +1,11 @@
 """Regression tests for Round 2 bug fixes."""
 
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 
 import app as server
+import engine.clarification_updates as clarification_updates
 from engine.clarification_updates import ClarificationError, replay_clarifications, restore_analysis
 from engine.extractor import analyse_request
 
@@ -270,3 +271,150 @@ def test_followup_3_hosting_domain_and_customer_payments_remain_excluded(text):
     result = analyse_request(text)
     budget = next(row for row in result["requirements"] if row["category"] == "Budget")
     assert budget["status"] == "Missing"
+
+
+# --- GAP 1: Second amount in same clause counted as budget ---
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_budget", "expected_review"),
+    [
+        (
+            "Build a website, budget 20000 INR, 3000 INR for hosting",
+            "20000 INR",
+            "3000 INR for hosting",
+        ),
+        (
+            "My budget is 20000 INR and hosting is 3000 INR",
+            "20000 INR",
+            "hosting is 3000 INR",
+        ),
+        (
+            "Build a website. 20k INR budget, 3000 INR for hosting",
+            "20k INR",
+            "3000 INR for hosting",
+        ),
+        (
+            "Build a website, budget 20000 INR, 3000 INR a month for SEO.",
+            "20000 INR",
+            "3000 INR a month for SEO",
+        ),
+        (
+            "Budget 15000 INR. Hosting 3000 INR.",
+            "15000 INR",
+            "Hosting 3000 INR",
+        ),
+        (
+            "Customers pay 500 INR per booking. Budget is 15000 INR",
+            "15000 INR",
+            "Customers pay 500 INR per booking",
+        ),
+    ],
+)
+def test_gap1_non_project_second_amount_not_counted_as_budget(text, expected_budget, expected_review):
+    result = analyse_request(text)
+    budgets = [row for row in result["requirements"] if row["category"] == "Budget"]
+    assert len(budgets) == 1
+    assert budgets[0]["status"] == "Confirmed"
+    assert budgets[0]["description"] == expected_budget
+    assert text[budgets[0]["start"]:budgets[0]["end"]] == budgets[0]["quotation"] == expected_budget
+    assert any(expected_review in item["quotation"] for item in result["manual_review"])
+
+
+def test_gap1_genuine_alternative_budgets_still_conflict():
+    result = analyse_request("My budget is 20000 INR or 25000 INR")
+    budgets = [row for row in result["requirements"] if row["category"] == "Budget"]
+    assert [row["description"] for row in budgets] == ["20000 INR", "25000 INR"]
+    [decision] = result["clarity_score"]["categories"]["Budget"]["decisions"]
+    assert decision["status"] == "Unclear"
+    assert decision["conflicting"] is True
+
+
+# --- GAP 2: Forged recorded_on on new update is overwritten with server date ---
+
+
+def test_gap2_new_update_overwrites_forged_recorded_on_with_server_date():
+    forged_update = {**_deadline_answer("2026-12-20"), "recorded_on": "2020-01-01"}
+    result = replay_clarifications(
+        DEADLINE_REQUEST, [], forged_update, today=lambda: date(2026, 12, 11)
+    )
+    entry = result["clarification_history"][-1]["entry"]
+    assert entry["recorded_on"] == "2026-12-11"
+
+    with server.app.test_client() as client:
+        response = client.post(
+            "/api/clarify",
+            json={"request": DEADLINE_REQUEST, "history": [], "update": forged_update},
+        )
+    assert response.status_code == 200
+    api_entry = response.get_json()["clarification_history"][-1]["entry"]
+    assert api_entry["recorded_on"] != "2020-01-01"
+
+
+# --- GAP 3: IST timezone helper _today() ---
+
+
+def test_gap3_ist_today_at_2330_utc_stamps_next_ist_day_and_restores_cleanly(monkeypatch):
+    class FakeDatetime:
+        @classmethod
+        def now(cls, tz=None):
+            utc_dt = datetime(2026, 12, 11, 23, 30, tzinfo=timezone.utc)
+            return utc_dt.astimezone(tz) if tz else utc_dt
+
+    monkeypatch.setattr(clarification_updates, "datetime", FakeDatetime)
+    assert clarification_updates._today() == date(2026, 12, 12)
+
+    with server.app.test_client() as client:
+        clarified = client.post(
+            "/api/clarify",
+            json={"request": DEADLINE_REQUEST, "history": [], "update": _deadline_answer("2026-12-20")},
+        )
+        assert clarified.status_code == 200
+        history = [item["entry"] for item in clarified.get_json()["clarification_history"]]
+        assert history[0]["recorded_on"] == "2026-12-12"
+
+        restored = client.post(
+            "/api/restore",
+            json={"request": DEADLINE_REQUEST, "history": history},
+        )
+        assert restored.status_code == 200
+        assert restored.get_json()["clarification_history"][0]["outcome"] == "Confirmed"
+
+
+# --- GAP 4: Extended page whitelist ---
+
+
+@pytest.mark.parametrize("page_answer", ["Home, menu, testimonials", "Home, our story, reservations"])
+def test_gap4_extended_page_whitelist_confirms_with_exact_evidence(page_answer):
+    request = "Build a restaurant website. My budget is ₹15,000."
+    update = {
+        "action": "answer",
+        "decision_id": "page_scope",
+        "answer": page_answer,
+        "client_approved": True,
+    }
+    result = replay_clarifications(request, [], update)
+    event = result["clarification_history"][-1]
+    assert event["outcome"] == "Confirmed"
+    page_row = next(
+        row for row in result["requirements"] if row.get("clarification_decision_id") == "page_scope"
+    )
+    assert page_row["status"] == "Confirmed"
+    source = result["sources"][page_row["source_id"]]
+    assert source[page_row["start"]:page_row["end"]] == page_answer
+
+
+@pytest.mark.parametrize(
+    "bad_answer",
+    ["Home, blah, contact", "Home, home", "No home, menu", "yes", "some pages", "5 pages"],
+)
+def test_gap4_unknown_duplicate_negated_and_vague_page_answers_stay_unclear(bad_answer):
+    request = "Build a restaurant website. My budget is ₹15,000."
+    update = {
+        "action": "answer",
+        "decision_id": "page_scope",
+        "answer": bad_answer,
+        "client_approved": True,
+    }
+    result = replay_clarifications(request, [], update)
+    assert result["clarification_history"][-1]["outcome"] == "Unclear"

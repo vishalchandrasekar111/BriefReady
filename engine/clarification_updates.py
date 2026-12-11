@@ -1,7 +1,7 @@
 """Replay explicitly attributed answers against server-derived decisions."""
 
 import re
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 
 from .clarification import _GATE_RULES, _confirmed, _kind, _normalise
@@ -12,12 +12,17 @@ from .extractor import _LIBRARY, _local_cues, analyse_request, extract_request, 
 
 MAX_ANSWER_LENGTH = 600
 MAX_CLARIFICATIONS = 20
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _today() -> date:
+    return datetime.now(_IST).date()
 _PAGE_COUNT = re.compile(r"(?:\d+|one|two|three|four|five)\s+pages?", re.IGNORECASE)
 _PAGE_NAME = re.compile(
-    r"^(?:home(?:\s*page)?|about(?:\s+us)?(?:\s+page)?|menu(?:\s+page)?|"
-    r"contact(?:\s+us)?(?:\s+page)?|gallery(?:\s+page)?|services?(?:\s+page)?|"
-    r"pricing(?:\s+page)?|blog(?:\s+page)?|products?(?:\s+page)?|faq(?:\s+page)?|"
-    r"book(?:ing)?(?:\s+page)?)$",
+    r"^(?:home|about(?:\s+us)?|menu|contact(?:\s+us)?|gallery|services?|pricing|blog|"
+    r"products?|faq|book(?:ing)?|testimonials?|reviews?|(?:our\s+)?team|"
+    r"(?:our\s+)?story|reservations?|locations?|careers|events|news|portfolio|"
+    r"shop|offers|specials|checkout|cart)(?:\s*pages?)?$",
     re.IGNORECASE,
 )
 _PAGE_LIST_SEP = re.compile(r"\s*(?:,\s*(?:and\s+)?|/\s*|\band\b\s*)\s*", re.IGNORECASE)
@@ -75,7 +80,7 @@ def _parse_recorded_on(value, current_date: date) -> str:
     return value
 
 
-def _entry(value, today=date.today):
+def _entry(value, today=_today):
     if not isinstance(value, dict):
         raise ClarificationError("Each clarification must be an object.")
     action = value.get("action")
@@ -84,7 +89,7 @@ def _entry(value, today=date.today):
         raise ClarificationError("Provide a valid clarification decision ID.")
     keys = set(value)
     if "recorded_on" in keys:
-        _parse_recorded_on(value["recorded_on"], today())
+        _parse_recorded_on(value["recorded_on"], (today or _today)())
     allowed_defer = {"decision_id", "action"} | ({"recorded_on"} & keys)
     allowed_answer = {"action", "decision_id", "answer", "client_approved"} | ({"recorded_on"} & keys)
     if action == "defer" and keys == allowed_defer:
@@ -173,7 +178,7 @@ def _validate_deadline_dates(text: str, current_date: date):
     return None
 
 
-def _matched_answer(answer, target, related, today=date.today):
+def _matched_answer(answer, target, related, today=_today):
     """Match one bounded answer against the selected decision's vocabulary."""
     kind = target["requirement_kind"]
     cues = _local_cues(answer)
@@ -182,7 +187,7 @@ def _matched_answer(answer, target, related, today=date.today):
     text = answer.strip()
     probe = text
     if kind == "deadline":
-        date_error = _validate_deadline_dates(text, today())
+        date_error = _validate_deadline_dates(text, (today or _today)())
         if date_error:
             return None, date_error
         probe = f"Within {text}" if _BARE_DURATION.fullmatch(text) else f"Deadline: {text}"
@@ -204,9 +209,13 @@ def _matched_answer(answer, target, related, today=date.today):
                 if _PAGE_NAME.fullmatch(stripped_last):
                     parts[-1] = stripped_last
             if all(_PAGE_NAME.fullmatch(part) for part in parts):
-                deduped = list(dict.fromkeys(parts))
-                if len(deduped) >= 2:
-                    return {"description": ", ".join(deduped), "polarity": "inclusion", "rule_id": "pages"}, None
+                normalised_parts = [
+                    re.sub(r"\s*pages?$", "", _normalise(part).replace("homepage", "home"))
+                    for part in parts
+                ]
+                if len(set(normalised_parts)) != len(parts):
+                    return None, "Duplicate page names were provided; list each distinct page once."
+                return {"description": ", ".join(parts), "polarity": "inclusion", "rule_id": "pages"}, None
     modes = [mode for mode, pattern in _BOOKING_MODES.items() if pattern.search(text)] if kind == "booking_workflow" else []
     if len(modes) > 1:
         return None, None
@@ -343,7 +352,7 @@ def _update_rows(rows, target, candidate):
     ], set()
 
 
-def _apply(analysis, entry, today=date.today):
+def _apply(analysis, entry, today=_today):
     target = _target(analysis, entry["decision_id"])
     rows = analysis["requirements"]
     history = analysis["clarification_history"]
@@ -359,7 +368,7 @@ def _apply(analysis, entry, today=date.today):
         answer = entry["answer"]
         sources[source_id] = answer
         source = {"source_id": source_id, "quotation": answer, "start": 0, "end": len(answer)}
-        entry_date = date.fromisoformat(entry["recorded_on"]) if "recorded_on" in entry else today()
+        entry_date = date.fromisoformat(entry["recorded_on"]) if "recorded_on" in entry else (today or _today)()
         match, rejection_reason = _matched_answer(
             answer, target, _related_rows(rows, target), today=lambda: entry_date
         )
@@ -426,21 +435,23 @@ def _apply(analysis, entry, today=date.today):
     }, item)
 
 
-def restore_analysis(text: str, history: list, today=date.today) -> dict:
+def restore_analysis(text: str, history: list, today=_today) -> dict:
     """Rebuild a workspace from the original request and recorded entries."""
     if not isinstance(history, list) or len(history) > MAX_CLARIFICATIONS:
         raise ClarificationError(f"Provide a history with at most {MAX_CLARIFICATIONS} entries.")
-    entries = [_entry(value, today=today) for value in history]
+    clock = today or _today
+    entries = [_entry(value, today=clock) for value in history]
     analysis = analyse_request(text)
     for entry in entries:
-        analysis = _apply(analysis, entry, today=today)
+        analysis = _apply(analysis, entry, today=clock)
     return analysis
 
 
-def replay_clarifications(text: str, history: list, update: dict, today=date.today) -> dict:
+def replay_clarifications(text: str, history: list, update: dict, today=_today) -> dict:
     """Reconstruct analysis from the original request and validated update entries."""
     if not isinstance(history, list) or len(history) >= MAX_CLARIFICATIONS:
         raise ClarificationError(f"Provide a history with fewer than {MAX_CLARIFICATIONS} entries.")
-    validated_update = _entry(update, today=today)
-    stamped_update = {**validated_update, "recorded_on": today().isoformat()}
-    return restore_analysis(text, [*history, stamped_update], today=today)
+    clock = today or _today
+    validated_update = _entry(update, today=clock)
+    stamped_update = {**validated_update, "recorded_on": clock().isoformat()}
+    return restore_analysis(text, [*history, stamped_update], today=clock)

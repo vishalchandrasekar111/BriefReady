@@ -344,7 +344,7 @@ Clarification request example:
 }
 ```
 
-Use `decision_id` from the returned question data. Populate `history` with the `entry` object from each prior `clarification_history` record, in order. When a new update is recorded via `/api/clarify`, the server stamps its `entry` with `recorded_on` (`YYYY-MM-DD`); during `/api/clarify` replay and `/api/restore`, date validation checks each entry against its own `recorded_on` (legacy entries without `recorded_on` fall back to the server's current date, and invalid or future `recorded_on` values return HTTP 400). A deferral uses an update such as `{"action":"defer","decision_id":"page_scope"}`. Restoration accepts exactly `request` and `history`. An empty history restores the initial analysis.
+Use `decision_id` from the returned question data. Populate `history` with the `entry` object from each prior `clarification_history` record, in order. When a new update is recorded via `/api/clarify`, the server stamps its `entry` with `recorded_on` (`YYYY-MM-DD`, using India Standard Time, `UTC+05:30`); during `/api/clarify` replay and `/api/restore`, date validation checks each entry against its own `recorded_on` (legacy entries without `recorded_on` fall back to the server's current IST date, and invalid or future `recorded_on` values return HTTP 400). A deferral uses an update such as `{"action":"defer","decision_id":"page_scope"}`. Restoration accepts exactly `request` and `history`. An empty history restores the initial analysis.
 
 All three analysis endpoints share the same response structure. It includes `original_request`, `source_id`, `sources`, `requirements`, `manual_review`, `clarification_history`, `clarity_score`, `clarity_progress`, `clarity_timeline`, `critical_gate`, `project_brief`, `project_brief_text`, `deliverables_checklist` and `clarifications`. The initial response has an empty clarification history and one timeline point. `GET /health` returns HTTP 200 with `{"status":"ok"}`.
 
@@ -428,9 +428,9 @@ Local results as of 11 December 2026:
 
 | Check | Result |
 | --- | --- |
-| Python suite on Windows | 263 passed and 1 POSIX-only test skipped (264 collected) |
+| Python suite on Windows | 280 passed and 1 POSIX-only test skipped (281 collected) |
 | JavaScript suite | 8 passed |
-| Total passing tests across the two suites | 271 |
+| Total passing tests across the two suites | 288 |
 | Labelled release-candidate scenarios | 24 passed |
 | Phase 10 local browser checks | Headless Chrome 158.0.8127.108 and Edge 158.0.4370.61 at 1440, 768 and 390 px |
 | Dependency and whitespace checks | Passed, with Windows line-ending notices |
@@ -482,6 +482,7 @@ See [deployment guide](docs/deployment.md). Live URL: https://briefready-zlm9.on
 - Saved derived scores and classifications are not trusted; the server replays validated inputs.
 - Client-controlled content is rendered with safe DOM methods, with no raw HTML injection intended.
 - Evidence spans, request lengths, data types and approval flags are validated; error responses avoid exposing client content and internal tracebacks.
+- The server stamps new history entries with `recorded_on` and validates saved entries’ format and non-future date, but does not authenticate saved history, so a user editing their own saved workspace can alter their own dates and approvals.
 - No login, API credentials or database are needed. This is not an authentication or client-identity verification service.
 - Avoid submitting confidential or sensitive information to the public demo. Hosting providers may retain operational logs; no absolute privacy or security guarantee is made.
 
@@ -524,7 +525,7 @@ Current limitations:
 - One saved workspace per browser origin/profile, 20 history entries and 600 characters per answer; restoration needs a reachable backend.
 - Free hosting cold starts and limited compute can affect responsiveness. Concurrent load testing is not established.
 - Generic and specific mentions of the same website can appear as separate deliverables. Generic wording can leave scope unresolved, and unsupported booking workflow or mobile acceptance phrasing can require manual review.
-- **Known limitations:** Relative calendar references (such as *"next Friday"* or *"end of month"*) and general spelled-out currency amounts (beyond *"fifty thousand rupees"*) are not automatically resolved and are retained for manual review.
+- **Known limitations:** Relative calendar references (such as *"next Friday"* or *"end of month"*) and general spelled-out currency amounts (beyond *"fifty thousand rupees"*) are not automatically resolved and are retained for manual review. The server stamps new entries and validates saved entries’ format and non-future date, but does not authenticate saved history, so a user editing their own saved workspace can alter their own dates and approvals.
 
 ### Proposed Round 3 improvements (not implemented)
 
