@@ -44,7 +44,7 @@ def test_history_uses_backend_scores_and_keeps_clarity_and_gate_independent(clie
         "Booking workflow", "Delivery deadline",
     ]
     assert [point["resolved_count"] for point in points] == [2, 3, 4, 5, 6, 5]
-    assert all(point["total_applicable"] == 6 for point in points)
+    assert [point["total_applicable"] for point in points] == [4, 4, 5, 6, 6, 6]
     assert points[-2]["gate_status"] == "Passed"
     assert points[-1]["gate_status"] == "Not passed"
     assert points[-1]["outcome"] == "Conflict"

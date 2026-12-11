@@ -20,7 +20,7 @@ def test_restaurant_review_uses_confirmed_facts_and_preserves_source_references(
     assert brief["clarity_percentage"] == result["clarity_score"]["overall_percentage"] == 56.25
     assert brief["critical_gate_status"] == result["critical_gate"]["status"] == "Not passed"
     assert result["critical_gate"]["resolved_count"] == 2
-    assert result["critical_gate"]["total_applicable"] == 6
+    assert result["critical_gate"]["total_applicable"] == 4
     website_item, booking_item = result["deliverables_checklist"]
     assert website_item["description"] == "restaurant website"
     assert website_item["requirement_ids"] == ["req-002"]
@@ -43,7 +43,7 @@ def test_restaurant_review_uses_confirmed_facts_and_preserves_source_references(
     ]
     assert booking[0]["requirement_ids"] == [confirmed[1]["requirement_id"]]
     assert result["project_brief_text"].endswith(RESTAURANT)
-    assert "Booking workflow — To be confirmed" in result["project_brief_text"]
+    assert "Confirm Booking workflow" in result["project_brief_text"]
     assert json.loads(json.dumps(result)) == result
 
 
@@ -110,14 +110,15 @@ def test_questions_are_prioritised_deduplicated_and_keep_all_open_items():
     result = analyse_request(RESTAURANT)
     clarifications = result["clarifications"]
     questions = clarifications["all_questions"]
-    assert clarifications["prioritised_questions"] == questions[:5]
-    assert [item["priority"] for item in questions] == ["Critical"] * 4 + ["High", "Normal", "Normal"]
+    assert clarifications["prioritised_questions"] == questions[:2]
+    assert all(q["optional"] for q in questions[2:])
+    assert [item["priority"] for item in questions] == ["Critical"] * 2 + ["High"] * 2 + ["Normal"] * 3
     assert [item["decision_id"] for item in questions[:4]] == [
-        "page_scope", "content_responsibility", "delivery_deadline", "booking_workflow"
+        "delivery_deadline", "booking_workflow", "design:modern", "page_scope"
     ]
     assert len({item["id"] for item in questions}) == len(questions)
     assert len({item["decision_id"] for item in questions}) == len(questions)
-    assert questions[0]["requirement_ids"] == [
+    assert questions[3]["requirement_ids"] == [
         next(row["id"] for row in result["requirements"] if row.get("decision_id") == "pages")
     ]
     assert questions == analyse_request(RESTAURANT)["clarifications"]["all_questions"]
@@ -136,7 +137,9 @@ def test_options_have_provenance_labels_and_are_separate_from_confirmed_output()
         assert option["text"] not in result["project_brief_text"]
         option["text"] = "An unconfirmed replacement suggestion."
     assert result["clarity_score"] == calculate_clarity_score(result["requirements"])
-    assert "[Critical] Which pages should be included" in clarifications["prioritised_questions_text"]
+    page = next(q for q in clarifications["all_questions"] if q["decision_id"] == "page_scope")
+    assert page["optional"] and "Which pages should be included" in page["question"]
+    assert page["question"] not in clarifications["prioritised_questions_text"]
     assert "Suggestion — not from client." in clarifications["prioritised_questions_text"]
 
 

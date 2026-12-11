@@ -2,7 +2,7 @@
 
 ## Scope and environment
 
-Phase 10 tested the existing Round 2 workflow on the local release candidate. The requests and clarification answers were synthetic fixtures. The author of this report ran the checks through automated tools. Independent team testing remains pending.
+The historical sections below describe tests of the Phase 10 Round 2 workflow on the local release candidate. The requests and clarification answers were synthetic fixtures. The author of this report ran the checks through automated tools. Independent team testing remains pending.
 
 | Component | Environment |
 | --- | --- |
@@ -17,8 +17,8 @@ Phase 10 tested the existing Round 2 workflow on the local release candidate. Th
 
 | Suite | Baseline | Final |
 | --- | ---: | ---: |
-| Python | 172 passed | 280 passed (1 POSIX-only skipped) |
-| JavaScript | 6 passed | 8 passed |
+| Python | 172 passed | 201 passed |
+| JavaScript | 6 passed | 7 passed |
 
 From the project root, run:
 
@@ -139,3 +139,259 @@ Separate single-call in-process spot checks exposed repeated rescanning. The rep
 Known limits include English-oriented patterns and conservative context inference, matching evidence without semantic authentication, large response bodies for repetitive input, and one saved workspace per browser origin and profile. The score and gate are guidance for clarification and review.
 
 **Deployment readiness.** The release candidate passed the local Round 2 checks. Production deployment remains pending. Validate the production WSGI startup, HTTPS, static module MIME types, privacy and logging settings, and the full demo on the configured host. Perform the [independent checklist](manual_test_checklist.md), including a physical mobile device and screen-reader pass, before sign-off.
+
+## Earlier requirement intelligence refinement
+
+Baseline on the redesign branch was 280 Python passes, one POSIX-only skip and eight JavaScript passes. The revised suites reported **324 Python passes, one POSIX-only skip, and eight JavaScript passes** on Windows. The [20 hand-labelled refinement fixtures](refinement_evaluation.md) passed their stated checks; the 24 original fixtures still run, with six disclosed gate-status expectations updated.
+
+- S04 and S23 pass the gate when no delivery deadline is stated; the missing deadline remains visible.
+- S06 passes with confirmed core functionality; its tentative extra remains a clarification.
+- S08, S12 and S21 pass while provider selection is advisory. They still detect payment intent and retain the provider question.
+- The original page-scope rejection tests still check that vague answers leave the question open. The manual-review span test now uses genuinely unsupported wording because ‘by next Friday’ is extracted as an unclear deadline.
+- Suggestion texts were replayed with explicit approval against the real validator. Unapproved and vague answers stayed unconfirmed. Date replay uses the server-recorded IST date.
+
+The local browser check used Chrome and Edge 158 in headless mode at approximately 1440, 1280, 1024, 768 and 390 CSS pixels. It covered both restaurant inputs, keyboard focus, requirement headings, multiple evidence sources, suggestion prefill and approval reset, contradiction feedback, brief editing and copying, checklist state, storage opt-in, restoration, the updated-request clipboard action, a long HTML-like request and simulated network failure. Mobile was emulated. Earlier performance measurements are historical and were not repeated. Independent team testing and production verification remain pending.
+
+### Restaurant demonstrations
+
+The revised weights and formula are unchanged. Both initial scores add 15 (objective) + 6.25 (scope) + 20 (functionality) + 5 (deadline) + 10 (budget) + 0 (responsibilities) + 0 (acceptance) = **56.25%**. The scope contribution averages an unclear design and a missing page decision. Example B previously scored 51.25% with 3 confirmed, 1 unclear and 5 missing. Its new deadline evidence adds five points. Recognising the second confirmed feature leaves the functionality average at 1.0.
+
+#### Example A
+
+> Build a modern restaurant website with online table booking. My budget is ₹15,000. I need it ASAP.
+
+- **Confirmed** · restaurant website, online table booking, ₹15,000.
+- **Unclear** · modern, ASAP.
+- **Missing** · Acceptance criteria, Page scope, Content responsibility, Hosting responsibility.
+- **Initially delegated** · None. A generic payment request does not itself delegate the provider decision.
+- **Initial gate** · 2 of 4. The project scope and functionality are confirmed; the deadline and booking workflow remain unresolved.
+
+| Priority | Question | Candidate answers |
+| --- | --- | --- |
+| Critical | What delivery date (including the year) or agreed timeframe should the project use? Items to clarify — ASAP. | Client answer required |
+| Critical | How should customers book, and how are bookings confirmed? | Staff manually review and approve each booking.<br>Bookings are confirmed automatically based on availability. |
+| High | What should the design look and feel like? Can you share examples? | Use a teal header and sans-serif headings.<br>Use a cream background and black text. |
+| High | Which pages should be included in the first release? | Home, Menu and Contact.<br>Home, Menu, Reservations and Contact.<br>Home, Menu, About and Contact. |
+| Normal | What checks will the client use to accept the work? | Must work on Chrome and Firefox.<br>Must work on Safari and Edge. |
+| Normal | Who will write, supply and approve the content? | The client will provide the content and images.<br>The developer drafts the content for client approval. |
+| Normal | Who will provide and manage hosting? | The client provides an existing hosting account.<br>The developer will manage hosting. |
+
+All candidate answers require client approval.
+
+Initial updated request
+
+```text
+Here is the project request as currently agreed.
+
+Project scope
+- restaurant website
+- online table booking
+
+Delivery and ownership
+- Project budget: ₹15,000
+
+Pending decisions
+- Delivery deadline
+- Booking workflow
+- Design preferences (modern)
+- Acceptance criteria
+- Page scope
+- Content responsibility
+- Hosting responsibility
+```
+
+Synthetic replay with server clock fixed to 11 December 2026 IST
+
+| Step | Answer | Clarity | Gate |
+| --- | --- | ---: | --- |
+| Initial analysis | — | 56.25% | Not passed, 2/4 |
+| Delivery deadline | 2026-12-20 | 61.25% | Not passed, 3/4 |
+| Page scope | 🗓️ Home page and menu page. | 73.75% | Not passed, 4/5 |
+| Content responsibility | The client will provide the content. | 78.75% | Not passed, 5/6 |
+| Booking workflow | Staff review and approve each booking. | 78.75% | Passed, 6/6 |
+| Delivery deadline | 2026-12-22 | 73.75% | Not passed, 5/6 |
+
+Updated request before the contradiction
+
+```text
+Here is the project request as currently agreed.
+
+Project scope
+- restaurant website
+- online table booking
+- Home page, menu page
+- Staff review and approve each booking
+
+Delivery and ownership
+- Project budget: ₹15,000
+- Delivery: Deadline: 2026-12-20
+- The client will provide the content
+
+Pending decisions
+- Design preferences (modern)
+- Acceptance criteria
+- Hosting responsibility
+
+Clarified with the client
+- Deadline
+- Scope and deliverables
+- Responsibilities
+- Functional requirements
+```
+
+#### Example B
+
+> Build a modern restaurant website with online table booking and any payment system. My budget is ₹15,000. I need it with 30 december.
+
+- **Confirmed** · restaurant website, online table booking, any payment system, ₹15,000.
+- **Unclear** · modern, with 30 december.
+- **Missing** · Acceptance criteria, Page scope, Content responsibility, Hosting responsibility.
+- **Initially delegated** · None. A generic payment request does not itself delegate the provider decision.
+- **Initial gate** · 2 of 4. The project scope and functionality are confirmed; the deadline and booking workflow remain unresolved.
+
+| Priority | Question | Candidate answers |
+| --- | --- | --- |
+| Critical | What delivery date (including the year) or agreed timeframe should the project use? Items to clarify — with 30 december. | Client answer required |
+| Critical | How should customers book, and how are bookings confirmed? | Staff manually review and approve each booking.<br>Bookings are confirmed automatically based on availability. |
+| High | Which payment provider should be used, and who will supply the account? | Use any suitable payment provider.<br>Use Stripe for online payments. |
+| High | What should the design look and feel like? Can you share examples? | Use a teal header and sans-serif headings.<br>Use a cream background and black text. |
+| High | Which pages should be included in the first release? | Home, Menu and Contact.<br>Home, Menu, Reservations and Contact.<br>Home, Menu, About and Contact. |
+| Normal | What checks will the client use to accept the work? | Must work on Chrome and Firefox.<br>Must work on Safari and Edge. |
+| Normal | Who will write, supply and approve the content? | The client will provide the content and images.<br>The developer drafts the content for client approval. |
+| Normal | Who will provide and manage hosting? | The client provides an existing hosting account.<br>The developer will manage hosting. |
+
+All candidate answers require client approval.
+
+Initial updated request
+
+```text
+Here is the project request as currently agreed.
+
+Project scope
+- restaurant website
+- online table booking
+- any payment system
+
+Delivery and ownership
+- Project budget: ₹15,000
+
+Pending decisions
+- Delivery deadline
+- Booking workflow
+- Payment provider
+- Design preferences (modern)
+- Acceptance criteria
+- Page scope
+- Content responsibility
+- Hosting responsibility
+```
+
+Synthetic replay with server clock fixed to 11 December 2026 IST
+
+| Step | Answer | Clarity | Gate |
+| --- | --- | ---: | --- |
+| Initial analysis | — | 56.25% | Not passed, 2/4 |
+| Delivery deadline | 2026-12-30 | 61.25% | Not passed, 3/4 |
+| Page scope | Home, Menu and Contact. | 73.75% | Not passed, 4/5 |
+| Content responsibility | The client will provide the content. | 78.75% | Not passed, 5/6 |
+| Booking workflow | Staff review and approve each booking. | 78.75% | Passed, 6/6 |
+| Payment provider | Use any suitable payment provider. | 78.75% | Passed, 7/7 |
+| Delivery deadline | 2026-12-22 | 73.75% | Not passed, 6/7 |
+
+Updated request before the contradiction
+
+```text
+Here is the project request as currently agreed.
+
+Project scope
+- restaurant website
+- online table booking
+- any payment system
+- Home, Menu, Contact
+- Staff review and approve each booking
+
+Delivery and ownership
+- Project budget: ₹15,000
+- Delivery: Deadline: 2026-12-30
+- The client will provide the content
+
+Decisions delegated to the developer
+- Use any suitable payment provider
+
+Pending decisions
+- Design preferences (modern)
+- Acceptance criteria
+- Hosting responsibility
+
+Clarified with the client
+- Deadline
+- Scope and deliverables
+- Responsibilities
+- Functional requirements
+```
+
+In the live page-suggestion check for B, accepting **Home, Menu and Contact.** before supplying a deadline raised clarity from 56.25% to 68.75%. The gate remained open at 3 of 5 because the deadline and booking workflow were unresolved. The backend replay also preserves both sources when a later deadline conflicts.
+
+### Remaining limits
+
+- The rules cover configured wording and can miss indirect constraints, nonstandard phrasing and ambiguous product references. User review is required.
+- Provider choice and page structure can be delegated explicitly. This does not delegate business commitments such as budgets or delivery dates.
+- A saved workspace whose historical decision identifier no longer exists after rule changes can fail replay. The browser retains the saved copy for retry.
+- Exact evidence verification establishes source presence. It does not authenticate the speaker or establish the intended meaning.
+
+
+## Final generalisation verification
+
+On Windows, Python reported **418 passed, one POSIX-only skip and one strict expected failure**. JavaScript reported **eight passed**. The 44 earlier labelled fixtures still pass under the existing revised policy. The 40 new primary and 10 separate holdout results are in [Generalised requirement evaluation](generalisation_evaluation.md).
+
+### Restaurant request with a duration
+
+> Build a modern restaurant website with online table booking. My budget is ₹15,000. I need it within 10 days.
+
+The brief retains **Design preference: modern**, **within 10 days**, the restaurant site, booking functionality and the **₹15,000** budget. Initial clarity is **61.25%** and the gate shows **3 of 4**. The booking workflow is the remaining blocker. Earlier versions showed modern as a generic open item and hid copying behind the preview. The same request now shows the stated preference in the document, leaves its visual specifics in Optional details and exposes both copy buttons above the brief. The duration is not converted into a calendar date because the request did not name a start event.
+
+Actual updated-request text:
+
+```text
+Here is the project request as currently agreed.
+
+Project scope
+- restaurant website
+- online table booking
+
+Delivery and ownership
+- Project budget: ₹15,000
+- Delivery: within 10 days
+
+Stated preferences and timing
+- Design preference: modern
+
+Pending decisions
+- Booking workflow
+```
+
+### Changed expectations
+
+- For a stated date followed by a hedged bare alternative, both spans are now extracted. The tentative alternative still prevents full deadline credit.
+- Durations have their own timing kind. Relative calendar references and ambiguous, invalid or yearless dates remain open. The exact timing wording is retained and the question asks for the missing detail.
+- The primary clarification list now omits optional prompts. Those prompts remain accessible and retain their existing scoring decisions. For example, clarifying design style remains optional while an agreed booking workflow can resolve a blocker without changing the score.
+- The selected mobile app fixture deliberately remains an expected gate mismatch. The old scenario labels were left intact apart from the documented presentation and timing-classification assertions.
+
+### Browser and remaining limits
+
+The actual Flask application was checked in headless Chrome and Edge 158 at 1440, 1280, 1024, 768 and 390 CSS pixels. Browser checks exercised the 10-day restaurant request, yearless and dotted deadlines, a non-restaurant website and an inventory application. The updated request was copied while the preview was closed, and its clipboard contents matched the generated text after Windows newline normalisation. Checks also covered explicit suggestion approval, the booking step with unchanged clarity, contradictory deadlines, timeline and history, Unicode evidence, edited brief and checklist state, opt-in storage and restoration. Mobile was emulated. No console errors were observed.
+
+The parser intentionally leaves unresolved calendar formats and unsupported workflow language for review. Historic analyses with dated clarifications use the first recorded date as the initial reference for replay. A saved workspace whose legacy decision identifier is no longer recognised can still require manual recovery; its saved copy is retained. No new production or independent human verification was performed.
+
+
+## Round 2 release verification
+
+The final local release suite on Windows reported **425 Python passed**, one strict expected failure (G19, generic mobile project purpose) and one POSIX-only Gunicorn skip. **All eight JavaScript tests passed**. The 44 original and refinement fixtures remain covered. The later evaluation recorded 39 of 40 primary checks passing and 10 of 10 narrow holdout checks passing, with the known booking-phrasing omission documented in the evaluation.
+
+Seven new regression checks cover matching a named list to an agreed page count, preserving and reconciling repeated tentative page evidence, assigning both requested content assets, flagging a contradictory page count, guiding unclear page answers, and respecting a payment provider exclusion. In prior dedicated browser checks, Chrome and Edge each applied 79 suggestions across seven synthetic project contexts. The sequential clarification reached 80% and the last booking decision passed the gate with that score unchanged.
+
+The final Chrome and Edge release smoke run covered the restaurant and non-restaurant flows, deadline parsing, evidence highlighting, clarification and contradictions, the progression graph, copied brief and updated-request clipboard contents, checklist state, and restoration. The five viewport widths were 1440, 1280, 1024, 768 and 390 CSS pixels. Mobile was emulated. No browser console errors were observed.
+
+The revised gate evaluates confirmed scope and core functionality for recognised profiles, plus applicable deadlines, page scope, content ownership, deliverables, budget contradictions, booking workflows and provider constraints. Optional questions remain discoverable without becoming blockers. Weights and the 60% guidance threshold are unchanged.
+
+Rudra authored the reviewed budget, page-name, IST, server-stamped date and line-ending fixes in `ac86fbf` and `324f7d8`. OpenAI Codex significantly assisted the redesign, rule and reconciliation changes, and automated browser verification under Vishal’s direction. This run does not constitute independent human sign-off. The release is locally verified; Linux WSGI and full hosted checks remain deployment verification tasks.

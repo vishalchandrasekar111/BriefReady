@@ -52,12 +52,12 @@ def _conflicting_owners(rows, rule):
     for row in rows:
         text = _normalise(_wording(row))
         owner = re.search(rule["owner_pattern"], text)
-        subject = re.search(rule["subject_pattern"], text)
+        assets = [match["subject"] for match in re.finditer(rule["subject_pattern"], text)]
         if owner:
             party = owner["owner"]
-            asset = subject["subject"] if subject else "content"
-            key = _CONTENT_ALIASES.get(asset, asset)
-            owners.setdefault(key, set()).add((_OWNER_ALIASES.get(party, party), row.get("polarity")))
+            for asset in assets or ["content"]:
+                key = _CONTENT_ALIASES.get(asset, asset)
+                owners.setdefault(key, set()).add((_OWNER_ALIASES.get(party, party), row.get("polarity")))
     return any(
         len({party for party, polarity in entries if polarity == "inclusion"}) > 1
         or any((party, "exclusion") in entries for party, polarity in entries if polarity == "inclusion")
@@ -70,7 +70,9 @@ def _conflicting(rows, rule):
     included_values = set()
     excluded_values = set()
     for row in rows:
-        wording = _normalise(_wording(row))
+        if rule.get("kind") == "deadline" and not row.get("decision_value") and row["status"] == "Unclear":
+            continue
+        wording = _normalise(row.get("decision_value") or _wording(row))
         key = row.get("decision_id") or wording
         polarity = row.get("polarity")
         polarities.setdefault(key, set()).add(polarity)
@@ -104,9 +106,13 @@ def _evaluate_rows(rows, rule, triggers):
     if any(not _valid_source(row) for row in context):
         return "Supporting evidence or client confirmation is missing or invalid."
     if _conflicting(observed, rule) or _conflicting(triggers, {}):
+        if rule.get("kind") == "budget":
+            return "The project budget figures conflict."
         return "The available requirements contain an unresolved contradiction."
     if any(row["status"] != "Confirmed" for row in context):
-        return "The client has not confirmed a clear decision."
+        reasons = dict.fromkeys(row["reason"] for row in context
+                                if row.get("deadline_kind") and row["status"] == "Unclear")
+        return " ".join(["The client has not confirmed a clear decision.", *reasons])
 
     inclusions = [row for row in observed if row.get("polarity") == "inclusion"]
     excluded_feature = triggers and all(row.get("polarity") == "exclusion" for row in triggers)
@@ -125,7 +131,8 @@ def _evaluate_rows(rows, rule, triggers):
     pattern = rule.get("specificity_pattern") or rule.get("owner_pattern")
     if not all(
         _wording(row).strip()
-        and (not pattern or re.search(pattern, _normalise(_wording(row))))
+        and (not pattern or re.search(pattern, _normalise(_wording(row)))
+             or rule.get("kind") == "deadline" and row.get("deadline_kind") and row.get("decision_value"))
         and (not row.get("client_confirmation") or (
             _normalise(_wording(row)) not in {"yes", "no", "ok", "okay"}
             and not _UNCLEAR_WORDING.search(_wording(row))
@@ -165,6 +172,7 @@ def evaluate_critical_gate(requirements: list[dict]) -> dict:
         }
 
     decisions = []
+    advisory = []
     for key, rule in _CONFIG["decisions"].items():
         rows = [row for row in requirements if _matches_decision(row, key, rule["kind"])]
         trigger = rule.get("trigger_rule")
@@ -175,16 +183,43 @@ def evaluate_critical_gate(requirements: list[dict]) -> dict:
                 row for row in triggers
                 if row.get("polarity") == "inclusion" and re.search(alternate, _normalise(_wording(row)))
             )
-        if key not in profiles[profile] and not (trigger and (triggers or rows)):
+        if key == "main_functionality" and any(
+            row["status"] == "Confirmed" and row.get("polarity") == "inclusion" and _valid_source(row)
+            for row in rows
+        ):
+            rows = [row for row in rows if not row.get("tentative_feature") or row.get("conflicting")]
+        if trigger and triggers and all(row.get("tentative_feature") for row in triggers):
+            continue
+        observed_profile = rule.get("when_observed")
+        observed = any(row["status"] != "Missing" for row in rows)
+        if key == "payment_provider" and not triggers and not any(
+            row.get("polarity") == "inclusion" or row.get("conflicting") for row in rows
+        ):
+            continue
+        applies = key in profiles[profile] or (
+            observed_profile in (profile, "both") and observed
+        ) or (not observed_profile and trigger and bool(triggers or rows)) or (
+            trigger and bool(triggers) and all(row.get("polarity") == "exclusion" for row in triggers)
+        ) or (rule.get("when_conflicting") and _conflicting(
+            [row for row in rows if row["status"] != "Missing"], rule
+        ))
+        if not applies and not (trigger and triggers and any(
+            row.get("polarity") == "inclusion" for row in triggers
+        )):
             continue
         reason = _evaluate_rows(rows, rule, triggers)
-        decisions.append({
+        decision = {
             "decision_id": key,
             "label": rule["label"],
             "status": "Unresolved" if reason else "Resolved",
             "supporting_requirement_ids": sorted({row["id"] for row in rows + triggers if row.get("id")}),
             "reason": reason,
-        })
+        }
+        if applies:
+            decisions.append(decision)
+        elif reason:
+            decision["reason"] = "Confirm a payment provider or delegate the choice to the developer."
+            advisory.append(decision)
 
     unresolved = sum(item["status"] == "Unresolved" for item in decisions)
     status = "Not passed" if unresolved else "Passed"
@@ -196,6 +231,7 @@ def evaluate_critical_gate(requirements: list[dict]) -> dict:
         "resolved_count": len(decisions) - unresolved,
         "unresolved_count": unresolved,
         "decisions": decisions,
+        "advisory_decisions": advisory,
         "requires_manual_review": False,
         "recommendation": (
             "Clarify the unresolved critical decisions." if unresolved

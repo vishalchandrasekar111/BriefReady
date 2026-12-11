@@ -6,10 +6,16 @@
     "question": "What is the project’s purpose, and what should the first release cover?"
   },
   "page_scope": {
+    "option_profile": "website",
     "question": "Which pages should be included in the first release?",
     "options": [
-      "Agree on a list of launch pages.",
-      "Separate launch pages from pages planned for a later release."
+      "Home, About and Contact.",
+      "Home, Services and Contact."
+    ],
+    "restaurant_options": [
+      "Home, Menu and Contact.",
+      "Home, Menu, Reservations and Contact.",
+      "Home, Menu, About and Contact."
     ]
   },
   "software_deliverables": {
@@ -21,14 +27,14 @@
   "design": {
     "question": "What should the design look and feel like? Can you share examples?",
     "options": [
-      "Share reference sites and explain what you like about them.",
-      "Provide existing brand guidelines, colours and typography."
+      "Use a teal header and sans-serif headings.",
+      "Use a cream background and black text."
     ]
   },
   "content_responsibility": {
     "question": "Who will write, supply and approve the content?",
     "options": [
-      "The client supplies and approves the content.",
+      "The client will provide the content and images.",
       "The developer drafts the content for client approval."
     ]
   },
@@ -36,35 +42,32 @@
     "question": "Who will provide and manage hosting?",
     "options": [
       "The client provides an existing hosting account.",
-      "The developer proposes hosting for the client to approve."
+      "The developer will manage hosting."
     ]
   },
   "delivery_deadline": {
-    "question": "What delivery date or timeframe should the project use?",
-    "options": [
-      "Provide a firm delivery date.",
-      "Agree on a delivery duration and its start point."
-    ]
+    "question": "What delivery date (including the year) or agreed timeframe should the project use?"
   },
   "booking_workflow": {
     "question": "How should customers book, and how are bookings confirmed?",
     "options": [
-      "Staff review and approve each booking.",
-      "Bookings are confirmed automatically after the customer selects a date and time."
+      "Staff manually review and approve each booking.",
+      "Bookings are confirmed automatically based on availability."
     ]
   },
   "payment_provider": {
     "question": "Which payment provider should be used, and who will supply the account?",
     "options": [
-      "Use an existing client-approved payment provider.",
-      "Compare providers and confirm one before implementation."
+      "Use any suitable payment provider.",
+      "Use Stripe for online payments."
     ]
   },
   "acceptance": {
+    "option_profile": "website",
     "question": "What checks will the client use to accept the work?",
     "options": [
-      "Agree on test scenarios for the main user journeys.",
-      "Agree on a checklist for client sign-off."
+      "Must work on Chrome and Firefox.",
+      "Must work on Safari and Edge."
     ]
   },
   "budget": {

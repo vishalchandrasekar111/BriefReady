@@ -23,12 +23,12 @@ def test_restaurant_endpoint_returns_complete_engine_result(client):
     assert result == server.analyse_request(RESTAURANT)
     assert {
         "original_request", "source_id", "requirements", "manual_review", "clarity_score",
-        "critical_gate", "project_brief", "project_brief_text", "deliverables_checklist",
+        "critical_gate", "project_brief", "project_brief_text", "updated_request_text", "deliverables_checklist",
         "clarifications",
     } <= result.keys()
     assert result["clarity_score"]["overall_percentage"] == 56.25
     gate = result["critical_gate"]
-    assert (gate["status"], gate["resolved_count"], gate["total_applicable"]) == ("Not passed", 2, 6)
+    assert (gate["status"], gate["resolved_count"], gate["total_applicable"]) == ("Not passed", 2, 4)
     assert [sum(row["status"] == status for row in result["requirements"])
             for status in ("Confirmed", "Unclear", "Missing")] == [3, 2, 4]
     assert [item["description"] for item in result["deliverables_checklist"]] == [

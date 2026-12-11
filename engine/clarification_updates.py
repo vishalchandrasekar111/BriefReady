@@ -1,51 +1,24 @@
 """Replay explicitly attributed answers against server-derived decisions."""
 
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 from hashlib import sha256
 
 from .clarification import _GATE_RULES, _confirmed, _kind, _normalise
-from .critical_gate import _CONTENT_ALIASES, _conflicting_owners, _matches_decision
+from .critical_gate import _conflicting_owners, _matches_decision
+from .deadlines import _BARE_ISO_DATE, interpret_deadline, today_ist
 from .evidence import verify_requirement
 from .extractor import _LIBRARY, _local_cues, analyse_request, extract_request, refresh_analysis
+from .scope_details import content_assets, page_count, page_key, page_keys, page_parts
 
 
 MAX_ANSWER_LENGTH = 600
 MAX_CLARIFICATIONS = 20
-_IST = timezone(timedelta(hours=5, minutes=30))
-
 
 def _today() -> date:
-    return datetime.now(_IST).date()
-_PAGE_COUNT = re.compile(r"(?:\d+|one|two|three|four|five)\s+pages?", re.IGNORECASE)
-_PAGE_NAME = re.compile(
-    r"^(?:home|about(?:\s+us)?|menu|contact(?:\s+us)?|gallery|services?|pricing|blog|"
-    r"products?|faq|book(?:ing)?|testimonials?|reviews?|(?:our\s+)?team|"
-    r"(?:our\s+)?story|reservations?|locations?|careers|events|news|portfolio|"
-    r"shop|offers|specials|checkout|cart)(?:\s*pages?)?$",
-    re.IGNORECASE,
-)
-_PAGE_LIST_SEP = re.compile(r"\s*(?:,\s*(?:and\s+)?|/\s*|\band\b\s*)\s*", re.IGNORECASE)
-_BARE_ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
-_NUMERIC_DATE = re.compile(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b")
-_MONTH_FIRST_DATE = re.compile(
-    r"\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
-    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
-    r"\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b",
-    re.IGNORECASE,
-)
-_DAY_FIRST_DATE = re.compile(
-    r"\b(\d{1,2})(?:st|nd|rd|th)?\s+"
-    r"(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
-    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
-    r"(?:\s+(\d{4}))?\b",
-    re.IGNORECASE,
-)
-_MONTH_NUMBERS = {
-    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
-    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
-}
-_BARE_DURATION = re.compile(r"(?:[1-9]\d*|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:business\s+)?(?:days?|weeks?|months?)\.?", re.I)
+    return today_ist(datetime.now)
+
+
 _CONTENT_OPTION = re.compile(
     r"(?:the client supplies and approves the content|"
     r"the developer drafts the content for client approval)\.?",
@@ -53,7 +26,7 @@ _CONTENT_OPTION = re.compile(
 )
 _HOSTING_OPTION = re.compile(r"the client provides an existing hosting account\.?", re.IGNORECASE)
 _BOOKING_MODES = {
-    "staff approval": re.compile(r"\b(?:staff|admins?)\s+(?:review and )?(?:approve|confirm)\b|\bmanually approved\b", re.I),
+    "staff approval": re.compile(r"\b(?:staff|admins?)\s+(?:manually\s+)?(?:review and )?(?:approve|confirm)\b|\bmanually approved\b", re.I),
     "automatic confirmation": re.compile(r"\b(?:automatically confirmed|confirmed automatically|automatic confirmation)\b", re.I),
 }
 _DESIGN_SPECIFICS = re.compile(
@@ -117,80 +90,22 @@ def _target(analysis, decision_id):
     raise ClarificationError("This decision is not open for clarification in the current analysis.")
 
 
-def _validate_deadline_dates(text: str, current_date: date):
-    for match in _BARE_ISO_DATE.finditer(text):
-        raw = match.group(0)
-        try:
-            parsed = date.fromisoformat(raw)
-        except ValueError:
-            return f"The date {raw} is not a valid calendar date."
-        if parsed < current_date:
-            return f"The date {raw} is in the past. Provide a current or future delivery date."
-
-    for match in _NUMERIC_DATE.finditer(text):
-        raw = match.group(0)
-        first, second, year_text = int(match.group(1)), int(match.group(2)), match.group(3)
-        year = 2000 + int(year_text) if len(year_text) == 2 else int(year_text)
-        if 1 <= first <= 12 and 1 <= second <= 12 and first != second:
-            return (
-                f"The date {raw} is ambiguous between DD/MM and MM/DD. "
-                "Ask the client to confirm the date format."
-            )
-        if first > 12 and 1 <= second <= 12:
-            day, month = first, second
-        elif 1 <= first <= 12 and second > 12:
-            month, day = first, second
-        elif first == second and 1 <= first <= 12:
-            month = day = first
-        else:
-            return f"The date {raw} is not a valid calendar date."
-        try:
-            parsed = date(year, month, day)
-        except ValueError:
-            return f"The date {raw} is not a valid calendar date."
-        if parsed < current_date:
-            return f"The date {raw} is in the past. Provide a current or future delivery date."
-
-    for pattern, month_group, day_group, year_group in (
-        (_MONTH_FIRST_DATE, 1, 2, 3),
-        (_DAY_FIRST_DATE, 2, 1, 3),
-    ):
-        for match in pattern.finditer(text):
-            month = _MONTH_NUMBERS[match.group(month_group)[:3].casefold()]
-            day = int(match.group(day_group))
-            year_text = match.group(year_group)
-            if not year_text:
-                if (month, day) == (2, 29):
-                    return "No year given; please include the year."
-                try:
-                    parsed = date(current_date.year, month, day)
-                except ValueError:
-                    return f"The date {match.group(0)} is not a valid calendar date."
-                if parsed < current_date:
-                    return "No year given; please include the year."
-                continue
-            try:
-                parsed = date(int(year_text), month, day)
-            except ValueError:
-                return f"The date {match.group(0)} is not a valid calendar date."
-            if parsed < current_date:
-                return f"The date {match.group(0)} is in the past. Provide a current or future delivery date."
-    return None
-
-
 def _matched_answer(answer, target, related, today=_today):
     """Match one bounded answer against the selected decision's vocabulary."""
     kind = target["requirement_kind"]
     cues = _local_cues(answer)
-    if not kind or "uncertainty" in cues or "vagueness" in cues or "?" in answer:
-        return None, None
     text = answer.strip()
     probe = text
-    if kind == "deadline":
-        date_error = _validate_deadline_dates(text, (today or _today)())
-        if date_error:
-            return None, date_error
-        probe = f"Within {text}" if _BARE_DURATION.fullmatch(text) else f"Deadline: {text}"
+    if kind == "deadline" and "?" not in text:
+        deadline = interpret_deadline(text, (today or _today)())
+        if deadline is None or deadline.reason or "negation" in cues and not text.lower().startswith("no later than "):
+            return None, deadline.reason if deadline else None
+        return {
+            "description": text, "polarity": "inclusion", "rule_id": "deadline",
+            "decision_id": "deadline", "decision_value": deadline.value, "deadline_kind": deadline.kind,
+        }, None
+    if not kind or "uncertainty" in cues or "vagueness" in cues or "?" in answer:
+        return None, None
     if kind == "design" and _DESIGN_SPECIFICS.search(text) and "negation" not in cues:
         return {"description": text, "polarity": "inclusion"}, None
     if kind == "content" and _CONTENT_OPTION.fullmatch(text):
@@ -201,21 +116,11 @@ def _matched_answer(answer, target, related, today=_today):
         return {"description": text, "polarity": "inclusion", "rule_id": "payment_provider",
                 "decision_value": text.rstrip(".")}, None
     if kind == "pages" and "negation" not in cues:
-        cleaned = text.rstrip(".").strip()
-        parts = [part.strip() for part in _PAGE_LIST_SEP.split(cleaned) if part.strip()]
-        if len(parts) >= 2:
-            if re.search(r"\s+pages$", parts[-1], re.IGNORECASE):
-                stripped_last = re.sub(r"\s+pages$", "", parts[-1], flags=re.IGNORECASE).strip()
-                if _PAGE_NAME.fullmatch(stripped_last):
-                    parts[-1] = stripped_last
-            if all(_PAGE_NAME.fullmatch(part) for part in parts):
-                normalised_parts = [
-                    re.sub(r"\s*pages?$", "", _normalise(part).replace("homepage", "home"))
-                    for part in parts
-                ]
-                if len(set(normalised_parts)) != len(parts):
-                    return None, "Duplicate page names were provided; list each distinct page once."
-                return {"description": ", ".join(parts), "polarity": "inclusion", "rule_id": "pages"}, None
+        parts = page_parts(text)
+        if parts:
+            if len(set(map(page_key, parts))) != len(parts):
+                return None, "Duplicate page names were provided; list each distinct page once."
+            return {"description": ", ".join(parts), "polarity": "inclusion", "rule_id": "pages"}, None
     modes = [mode for mode, pattern in _BOOKING_MODES.items() if pattern.search(text)] if kind == "booking_workflow" else []
     if len(modes) > 1:
         return None, None
@@ -234,7 +139,7 @@ def _matched_answer(answer, target, related, today=_today):
             matches = [row for row in matches if row.get("decision_id") in feature_ids]
     if not matches or not all(_confirmed(row) for row in matches):
         return None, None
-    if kind == "pages" and any(_PAGE_COUNT.fullmatch(row["description"]) for row in matches):
+    if kind == "pages" and any(page_count(row["description"]) is not None for row in matches):
         return None, None
     if len({row["polarity"] for row in matches}) != 1:
         return None, None
@@ -243,7 +148,7 @@ def _matched_answer(answer, target, related, today=_today):
         return None, None
     first = matches[0]
     return {
-        **{key: first[key] for key in ("rule_id", "project_type", "decision_id", "decision_value", "polarity") if key in first},
+        **{key: first[key] for key in ("rule_id", "project_type", "decision_id", "decision_value", "polarity", "delegated") if key in first},
         "description": ", ".join(descriptions),
     }, None
 
@@ -263,23 +168,22 @@ def _same_feature(row, candidate, kind):
     return kind != "features" or row.get("decision_id") == candidate.get("decision_id")
 
 
-def _content_asset(row):
-    pattern = _GATE_RULES["content_responsibility"]["subject_pattern"]
-    match = re.search(pattern, _normalise(row["description"]))
-    asset = match["subject"] if match else "content"
-    return _CONTENT_ALIASES.get(asset, asset)
-
-
 def _same_component(row, candidate, kind):
     if kind == "content":
-        return _content_asset(row) == _content_asset(candidate)
-    if kind in {"pages", "deliverables"}:
-        def _norm_item(part):
-            norm = _normalise(part).replace("homepage", "home")
-            return re.sub(r"\s+pages?$", "", norm) if kind == "pages" else norm
-
-        selected = {_norm_item(part) for part in candidate["description"].split(", ")}
-        existing = {_norm_item(part) for part in row["description"].split(", ")}
+        return content_assets(row["description"]) <= content_assets(candidate["description"])
+    if kind == "pages":
+        existing = page_keys(row["description"])
+        chosen = page_keys(candidate["description"])
+        count = page_count(row["description"])
+        return bool(chosen) and (
+            (bool(existing) and existing <= chosen) or count == len(chosen)
+            or count is not None and row["status"] == "Unclear" and len(chosen) > 1
+        )
+    if kind == "payment_provider":
+        return row["polarity"] == candidate["polarity"]
+    if kind == "deliverables":
+        existing = set(_normalise(row["description"]).split(", "))
+        selected = set(_normalise(candidate["description"]).split(", "))
         return existing <= selected
     return _same_feature(row, candidate, kind)
 
@@ -291,6 +195,14 @@ def _contradicts(row, candidate, kind):
         return True
     if not _confirmed(row):
         return False
+    if kind == "pages":
+        chosen = page_keys(candidate["description"])
+        existing = page_keys(row["description"])
+        count = page_count(row["description"])
+        if chosen and count is not None and candidate["polarity"] == "inclusion":
+            return len(chosen) > 1 and len(chosen) != count
+        if row["polarity"] != candidate["polarity"]:
+            return bool(chosen & existing)
     if kind == "content":
         return _conflicting_owners([row, candidate], _GATE_RULES["content_responsibility"])
     old = _normalise(row.get("decision_value") or row["description"])
@@ -298,7 +210,7 @@ def _contradicts(row, candidate, kind):
     if kind == "objective" and row["polarity"] == candidate["polarity"]:
         return row.get("project_type") != candidate.get("project_type")
     if row["polarity"] != candidate["polarity"]:
-        return old == new or kind in {"features", "deadline", "budget", "booking_workflow", "payment_provider"}
+        return old == new or kind in {"features", "deadline", "budget", "booking_workflow"}
     compare_values = kind in {"deadline", "budget", "booking_workflow", "payment_provider"}
     return old != new and (compare_values or bool(row.get("client_confirmation")) and kind != "features")
 
@@ -329,6 +241,7 @@ def _update_rows(rows, target, candidate):
             or row["status"] == "Missing" and candidate["polarity"] == "inclusion"
         ) and (
             row["status"] != "Confirmed"
+            or kind == "pages" and candidate["polarity"] == row["polarity"] and page_count(row["description"]) is not None
             or row.get("clarification_decision_id") == target["decision_id"]
             or kind == "objective" and row.get("project_type") == candidate.get("project_type")
             or _normalise(row["description"]) == _normalise(candidate["description"])
@@ -337,8 +250,8 @@ def _update_rows(rows, target, candidate):
     ]
     if not replacements:
         return [*rows, candidate], set()
-    # Other named features and pages are independent, even when one gate lists them together.
-    if kind in {"features", "pages", "content", "deliverables"}:
+    # Page lists and asset assignments can explicitly cover several earlier rows.
+    if kind in {"features", "deliverables"}:
         replacements = replacements[:1]
     primary = replacements[0]
     replaced_ids = {row["id"] for row in replacements}
@@ -350,6 +263,20 @@ def _update_rows(rows, target, candidate):
         candidate if row["id"] == primary["id"] else row
         for row in rows if row["id"] not in replaced_ids or row["id"] == primary["id"]
     ], set()
+
+
+def _answer_guidance(kind):
+    return {
+        "pages": "Name the launch pages, such as Home and Contact. A page count alone is insufficient.",
+        "content": "State who will provide each item, such as the client providing text and images.",
+        "booking_workflow": "State whether staff approve each booking or the system confirms it automatically.",
+        "payment_provider": "Name the approved payment provider or explicitly delegate its selection.",
+        "deadline": "Provide a full date or a clear duration, such as within two weeks.",
+        "budget": "Provide an approved amount with a currency.",
+        "design": "Specify the approved design detail, such as a palette or typeface.",
+        "hosting": "Name who will provide or manage hosting.",
+        "acceptance": "Provide a concrete acceptance check, such as supported browsers.",
+    }.get(kind, "State the specific requirement or exclusion the client approved.")
 
 
 def _apply(analysis, entry, today=_today):
@@ -376,7 +303,7 @@ def _apply(analysis, entry, today=_today):
         item.update(
             evidence={**source, "evidence_verification": proof["evidence_verification"]},
             outcome="Unclear",
-            reason=rejection_reason or "Relevance or specificity could not be verified by the rules. Review the answer manually.",
+            reason=rejection_reason or _answer_guidance(target["requirement_kind"]),
             attribution="Recorded by the user as provided or approved by the client.",
         )
         if match:
@@ -386,7 +313,7 @@ def _apply(analysis, entry, today=_today):
             if kind == "features":
                 detail = match.get("decision_id", "")
             elif kind == "content":
-                detail = _content_asset(match)
+                detail = ",".join(sorted(content_assets(match["description"])))
             elif kind in {"pages", "deliverables"}:
                 detail = _normalise(match["description"])
             identity = f"{key}|{detail}"
@@ -441,7 +368,9 @@ def restore_analysis(text: str, history: list, today=_today) -> dict:
         raise ClarificationError(f"Provide a history with at most {MAX_CLARIFICATIONS} entries.")
     clock = today or _today
     entries = [_entry(value, today=clock) for value in history]
-    analysis = analyse_request(text)
+    first_date = entries[0].get("recorded_on") if entries else None
+    reference_date = date.fromisoformat(first_date) if first_date else clock()
+    analysis = analyse_request(text, today=lambda: reference_date)
     for entry in entries:
         analysis = _apply(analysis, entry, today=clock)
     return analysis

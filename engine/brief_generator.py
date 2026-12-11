@@ -3,7 +3,7 @@
 import re
 from hashlib import sha256
 
-from .clarification import _confirmed, _normalise, generate_clarifications
+from .clarification import _GATE_RULES, _confirmed, _normalise, generate_clarifications
 
 
 _COUNT_ONLY = re.compile(r"(?:\d+|one|two|three|four|five)\s+pages?")
@@ -30,6 +30,7 @@ def _brief_entry(row):
         "category": row["category"],
         "description": row["description"],
         "status": "Confirmed",
+        "delegated": row.get("delegated", False),
         "evidence": _evidence_reference(row),
     }
 
@@ -40,9 +41,11 @@ def _checklist(inclusions):
         kind = row.get("requirement_kind")
         text = _normalise(row["description"])
         product_objective = kind == "objective" and row.get("project_type") in {"website", "software"}
+        if row.get("delegated"):
+            continue
         if kind not in {"pages", "deliverables", "features"} and not product_objective:
             continue
-        if _COUNT_ONLY.fullmatch(text) or "responsive" in text:
+        if _COUNT_ONLY.fullmatch(text) or "responsive" in text or "mobile-friendly" in text:
             # A page count or responsive constraint belongs in the brief.
             continue
         key = row.get("decision_id") or f"{kind}:{text}"
@@ -65,15 +68,80 @@ def _plain_text(brief):
         f"Critical Requirement Gate: {brief['critical_gate_status']}",
     ]
     for category, section in brief["categories"].items():
+        if not (section["confirmed_requirements"] or section["stated_details"]
+                or any(not r["optional"] for r in section["to_be_confirmed"])):
+            continue
         lines.extend(["", category])
-        lines.extend(f"- {item['description']}" for item in section["confirmed_requirements"])
-        lines.extend(f"- {item['description']} — To be confirmed" for item in section["to_be_confirmed"])
-        if not any(section.values()):
-            lines.append("- To be confirmed")
+        for item in section["confirmed_requirements"]:
+            marker = " — delegated choice" if item["delegated"] else ""
+            lines.append(f"- {item['description']}{marker}")
+        for item in section["stated_details"]:
+            tail = f" ({item['detail']}: To be confirmed)" if item["detail"] else ""
+            lines.append(f"- {item['label']}: {item['description']}{tail}")
+        lines.extend(f"- Confirm {item['description']}" for item in section["to_be_confirmed"]
+                     if not item["optional"] and not item["shown_as_stated"])
+    optional = [item["description"] for section in brief["categories"].values()
+                for item in section["to_be_confirmed"] if item["optional"] and not item["shown_as_stated"]]
+    if optional:
+        lines.extend(["", "Optional details", *(f"- {description}" for description in optional)])
     if brief["confirmed_exclusions"]:
         lines.extend(["", "Confirmed exclusions"])
         lines.extend(f"- {item['description']}" for item in brief["confirmed_exclusions"])
     lines.extend(["", "Original client request", brief["original_request"]])
+    return "\n".join(lines)
+
+
+def _updated_request(confirmed, unresolved, stated):
+    """Summarise current client-attributed decisions without replaying raw answers."""
+    sections = (
+        ("Project scope", {"objective", "pages", "deliverables", "features", "booking_workflow", "design"}),
+        ("Delivery and ownership", {"deadline", "budget", "content", "hosting", "payment_provider", "acceptance"}),
+    )
+    lines = ["Here is the project request as currently agreed."]
+    unique_records = {}
+    for row in confirmed:
+        key = row.get("decision_id") or _normalise(row["description"])
+        unique_records.setdefault((key, row["polarity"], row.get("delegated", False)), row)
+    records = list(unique_records.values())
+    included = [r for r in records if r["polarity"] == "inclusion" and not r.get("delegated")]
+    labels = {"budget": "Project budget", "deadline": "Delivery", "payment_provider": "Payment provider"}
+
+    def description(row):
+        label = labels.get(row.get("requirement_kind"))
+        return f"{label}: {row['description']}" if label else row["description"]
+
+    def add_section(title, values):
+        unique = {}
+        for value in values:
+            unique.setdefault(_normalise(value.rstrip(".")), value.rstrip("."))
+        if unique:
+            lines.extend(("", title, *(f"- {value}" for value in unique.values())))
+
+    for label, kinds in sections:
+        add_section(label, (description(r) for r in included if r.get("requirement_kind") in kinds))
+    add_section("Exclusions", (r["description"] for r in records if r["polarity"] == "exclusion"))
+    add_section("Decisions delegated to the developer",
+                (r["description"] for r in records if r.get("delegated")))
+    def pending_label(item):
+        key = item["decision_id"]
+        if key.startswith("design:"):
+            return f"Design preferences ({item['description']})"
+        return _GATE_RULES.get(key, {}).get("label", item["description"])
+
+    add_section("Stated preferences and timing", (
+        f"{item['label']}: {item['description']}" for item in stated
+    ))
+    timing_details = {
+        item["decision_id"]: "Delivery year" if item["detail"] == "Year" else item["detail"]
+        for item in stated if item["label"] == "Delivery timing"
+    }
+    add_section("Pending decisions", (
+        timing_details.get(issue["decision_id"]) or pending_label(issue)
+        for issue in unresolved if not issue["optional"]
+    ))
+    add_section("Clarified with the client", (
+        r["category"] for r in confirmed if r.get("client_confirmation")
+    ))
     return "\n".join(lines)
 
 
@@ -85,18 +153,36 @@ def generate_project_review(analysis: dict) -> dict:
     confirmed = [row for row in rows if _confirmed(row) and row["id"] not in conflicts]
     inclusions = [row for row in confirmed if row.get("polarity") == "inclusion"]
     categories = {
-        category: {"confirmed_requirements": [], "to_be_confirmed": []}
+        category: {"confirmed_requirements": [], "stated_details": [], "to_be_confirmed": []}
         for category in analysis["clarity_score"]["category_weights"]
     }
     for row in inclusions:
         categories[row["category"]]["confirmed_requirements"].append(_brief_entry(row))
+    stated = []
     for item in unresolved:
-        categories[item["category"]]["to_be_confirmed"].append({
-            **item,
-            "evidence": [
-                _evidence_reference(by_id[requirement_id])
-                for requirement_id in item["requirement_ids"] if requirement_id in by_id
-            ],
+        evidence_rows = [by_id[identifier] for identifier in item["requirement_ids"] if identifier in by_id]
+        group = categories[item["category"]]
+        additions = []
+        for row in evidence_rows:
+            if (row["status"] != "Unclear" or row.get("polarity") != "inclusion"
+                    or row["id"] in conflicts or row.get("evidence_verification", {}).get("status") != "Verified"):
+                continue
+            if row.get("stated_preference"):
+                label, detail = "Design preference", None
+            elif row.get("deadline_kind") and row.get("unresolved_detail"):
+                label, detail = "Delivery timing", row["unresolved_detail"]
+            else:
+                continue
+            additions.append({
+                "label": label, "detail": detail, "description": row["description"],
+                "decision_id": item["decision_id"], "requirement_ids": [row["id"]],
+                "evidence": _evidence_reference(row),
+            })
+        group["stated_details"].extend(additions)
+        stated.extend(additions)
+        group["to_be_confirmed"].append({
+            **item, "shown_as_stated": bool(additions),
+            "evidence": [_evidence_reference(row) for row in evidence_rows],
         })
     brief = {
         "original_request": analysis["original_request"],
@@ -108,6 +194,7 @@ def generate_project_review(analysis: dict) -> dict:
     return {
         "project_brief": brief,
         "project_brief_text": _plain_text(brief),
+        "updated_request_text": _updated_request(confirmed, unresolved, stated),
         "deliverables_checklist": _checklist(inclusions),
         "clarifications": questions,
     }

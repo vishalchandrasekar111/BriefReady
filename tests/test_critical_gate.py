@@ -66,11 +66,11 @@ def test_restaurant_example_lists_the_exact_open_decisions():
     assert result["clarity_score"]["overall_percentage"] == 56.25
     assert gate["status"] == "Not passed"
     assert gate["resolved_count"] == 2
-    assert gate["unresolved_count"] == 4
+    assert gate["unresolved_count"] == 2
     assert {key for key, item in by_id(gate).items() if item["status"] == "Unresolved"} == {
-        "page_scope", "content_responsibility", "delivery_deadline", "booking_workflow"
+        "delivery_deadline", "booking_workflow"
     }
-    assert "missing" in by_id(gate)["page_scope"]["reason"]
+    assert {"page_scope", "content_responsibility"}.isdisjoint(by_id(gate))
     assert "not confirmed" in by_id(gate)["delivery_deadline"]["reason"]
     assert "No matching" in by_id(gate)["booking_workflow"]["reason"]
 
@@ -112,9 +112,11 @@ def test_different_content_assets_can_have_different_owners():
 def test_confirming_one_feature_or_page_does_not_resolve_other_open_items():
     result = analyse_request(WEBSITE + " Maybe add user login. Possibly add a menu page.")
     gate = result["critical_gate"]
-    for key in ("main_functionality", "page_scope"):
-        assert by_id(gate)[key]["status"] == "Unresolved"
-        assert len(by_id(gate)[key]["supporting_requirement_ids"]) == 2
+    assert by_id(gate)["main_functionality"]["status"] == "Resolved"
+    assert by_id(gate)["page_scope"]["status"] == "Unresolved"
+    assert len(by_id(gate)["page_scope"]["supporting_requirement_ids"]) == 2
+    question = next(q for q in result["clarifications"]["all_questions"] if q["decision_id"] == "main_functionality")
+    assert "user login" in question["question"] and question["priority"] == "High"
 
 
 def test_high_clarity_does_not_override_missing_workflow():

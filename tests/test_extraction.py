@@ -210,7 +210,7 @@ def test_long_coordinated_list_keeps_the_first_cue_and_deduplicates_scoring():
          [("Rs. 15,000", "Unclear", "inclusion"),
           ("within 3 weeks", "Confirmed", "inclusion")], ["20,000, and deliver"]),
         ("Deliver by 2026-12-20 or maybe 2026-12-25.",
-         [("by 2026-12-20", "Unclear", "inclusion")], ["2026-12-25"]),
+         [("by 2026-12-20", "Confirmed", "inclusion"), ("2026-12-25", "Unclear", "inclusion")], []),
     ],
 )
 def test_compound_negations_and_hedged_alternatives(request_text, expected, expected_review):

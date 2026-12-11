@@ -9,7 +9,10 @@ def test_homepage_serves_heading_and_assets():
         assert "object-src 'none'" in homepage.headers["Content-Security-Policy"]
         assert homepage.headers["X-Content-Type-Options"] == "nosniff"
         html = homepage.get_data(as_text=True)
-        assert "<h1>Project brief workspace</h1>" in html
+        assert '<h1 id="welcome-title">Before you build,<br>get the brief <em>right.</em></h1>' in html
+        assert "Create project brief" in html
+        for view in ("brief", "requirements", "clarifications", "insights"):
+            assert f'data-view="{view}" aria-controls="{view}"' in html
         assert "<title>BriefReady — Team Akatsuki</title>" in html
         assert 'data-endpoint="/api/analyse"' in html
         assert '<details id="gate-details">' in html

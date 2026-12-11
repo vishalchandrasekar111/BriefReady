@@ -24,6 +24,63 @@ const categoryOrder = [
 let pending = null;
 let analysis = null;
 let showAllQuestions = false;
+let activeView = "brief";
+let selectedDecision = null;
+const viewButtons = [...document.querySelectorAll("[data-view]")];
+const wideLayout = matchMedia("(min-width: 1150px)");
+wideLayout.addEventListener("change", ({ matches }) => {
+    get("source-panel").open = matches;
+});
+
+function showView(view, focus = false) {
+    activeView = view;
+    const feedback = get("clarification-status");
+    const slot = get(view === "clarifications" ? "question-feedback" : "workspace-feedback");
+    if (feedback.parentElement !== slot) slot.append(feedback);
+    get("open-insights").hidden = view === "insights";
+    for (const button of viewButtons) {
+        const active = button.dataset.view === view;
+        get(button.dataset.view).hidden = !active;
+        if (active) button.setAttribute("aria-current", "page");
+        else button.removeAttribute("aria-current");
+    }
+    if (focus) {
+        const heading = get(view).querySelector("h2");
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+        window.scrollTo(0, 0);
+    }
+}
+
+function setRequestMode(editing) {
+    get("welcome").hidden = !editing;
+    get("analysis-results").hidden = editing || !analysis;
+    get("back-to-brief").hidden = !editing || !analysis;
+}
+
+function focusInspector() {
+    const heading = get("question-inspector").querySelector("h3");
+    if (heading) {
+        heading.tabIndex = -1;
+        heading.focus();
+    }
+}
+
+function openDecision(item) {
+    const questions = analysis.clarifications.all_questions;
+    const exact = questions.find((question) => question.decision_id === item.decision_id);
+    const related = questions.filter((question) =>
+        question.requirement_ids.some((id) => item.requirement_ids?.includes(id)));
+    const target = exact ?? (related.length === 1 ? related[0] : null);
+    if (target) {
+        selectedDecision = target.decision_id;
+        if (target.optional) get("optional-questions").open = true;
+        else if (!visibleQuestions().some((question) => question.id === target.id)) showAllQuestions = true;
+        renderQuestions();
+    }
+    showView("clarifications", true);
+    if (target) focusInspector();
+}
 let savingEnabled = false;
 let savedAvailable = false;
 
@@ -43,7 +100,7 @@ function setError(message = "", inputError = false) {
 
 function setLoading(loading, message = "") {
     analyseButton.disabled = loading;
-    analyseButton.firstChild.textContent = loading ? "Analysing…" : "Analyse request ";
+    analyseButton.firstChild.textContent = loading ? "Analysing…" : "Create project brief ";
     get("overview").setAttribute("aria-busy", String(loading));
     get("analysis-status").textContent = message;
 }
@@ -59,11 +116,17 @@ function resetResults() {
     analysis = null;
     showAllQuestions = false;
     get("overview-results").hidden = true;
-    get("empty-overview").hidden = false;
-    get("analysis-results").hidden = true;
+    selectedDecision = null;
+    setRequestMode(true);
+    showView("brief");
+    setBriefEditing(false);
+    get("source-panel").open = wideLayout.matches;
+    get("updated-request").open = false;
+    get("optional-questions").open = false;
+    get("updated-request-feedback").textContent = "";
     clearHighlight();
     brief.value = "";
-    for (const id of ["score-rows", "requirement-counts", "gate-decisions", "requirement-groups",
+    for (const id of ["score-rows", "gate-decisions", "requirement-groups",
         "question-list", "brief-sections", "checklist-items", "questions-feedback",
         "brief-feedback", "checklist-feedback", "clarification-status", "history-list",
         "timeline-chart", "timeline-points"]) {
@@ -166,15 +229,9 @@ function renderOverview(result) {
         || (score.overall_percentage === score.threshold_percentage
             && score.recommendation === "Major clarification required.");
     get("clarity-gauge").classList.toggle("below-threshold", belowThreshold);
-    get("clarity-recommendation").textContent = score.recommendation;
-    get("threshold-note").textContent = `${score.threshold_percentage}% is a provisional clarification threshold. Reaching it does not indicate readiness for development. The critical gate is evaluated independently.`;
+    get("insights-recommendation").textContent = get("clarity-recommendation").textContent = score.recommendation;
+    get("insights-note").textContent = get("threshold-note").textContent = `${score.threshold_percentage}% is a provisional clarification threshold. Reaching it does not indicate readiness for development. The critical gate is evaluated independently.`;
 
-    get("requirement-counts").replaceChildren(...Object.entries(statuses).map(([status, tone]) => {
-        const count = element("div", undefined, `count ${tone}`);
-        const value = result.requirements.filter((item) => item.status === status).length;
-        count.append(element("dt", status), element("dd", value));
-        return count;
-    }));
     get("score-rows").replaceChildren(...categoryOrder.map((category) => {
         const detail = score.categories[category];
         const row = element("tr");
@@ -196,6 +253,7 @@ function renderOverview(result) {
     progress.value = gate.resolved_count;
     progress.hidden = gate.total_applicable === 0;
     get("gate-recommendation").textContent = gate.recommendation;
+    get("review-blockers").hidden = gate.status === "Passed";
     const details = get("gate-details");
     details.open = false;
     details.hidden = !gate.decisions.length;
@@ -203,7 +261,12 @@ function renderOverview(result) {
         const item = element("li");
         const tone = decision.status === "Resolved" ? "good" : "warn";
         item.append(element("strong", decision.label), element("span", decision.status, `badge ${tone}`));
-        if (decision.reason) item.append(element("p", decision.reason, "muted small"));
+        if (decision.reason) {
+            const action = element("button", "Clarify", "text-button");
+            action.type = "button";
+            action.addEventListener("click", () => openDecision(decision));
+            item.append(element("p", decision.reason, "muted small"), action);
+        }
         return item;
     }));
 }
@@ -227,18 +290,34 @@ function highlightEvidence(row, span, result) {
     original.replaceChildren(source.slice(0, span.start), mark, source.slice(span.end));
     get("evidence-feedback").textContent = `Showing evidence for ${row.description}.`;
     get("clear-highlight").hidden = false;
+    get("source-panel").open = true;
     original.focus({ preventScroll: true });
     mark.scrollIntoView({ block: "nearest" });
 }
 
 function requirementItem(row, result) {
     const item = element("li");
-    item.append(element("strong", row.description), element("p", row.reason, "muted small"));
-    if (row.quotation) item.append(element("p", row.quotation, "quotation small"));
-    const button = evidenceButton(row, result);
+    item.append(element("span", row.category, "entry-category"),
+        element("strong", row.description));
+    if (row.delegated) item.append(element("span", "Delegated choice", "badge neutral"));
+    const button = evidenceButton(row, result, "View evidence");
     if (button) item.append(button);
-    else if (row.evidence_verification?.status === "Invalid") {
-        item.append(element("p", row.evidence_verification.reason, "form-error"));
+    const invalid = row.evidence_verification?.status === "Invalid";
+    const gateConflict = result.critical_gate.decisions.find((decision) =>
+        /contradict|conflict/i.test(decision.reason ?? "") && decision.supporting_requirement_ids.includes(row.id));
+    const scoreConflict = result.clarity_score.categories[row.category].decisions.some((decision) =>
+        decision.conflicting && (row.decision_id ? decision.decision_id === row.decision_id
+            : decision.descriptions.includes(row.description)));
+    const conflict = gateConflict?.reason ?? (row.conflicting || scoreConflict ? "This decision has conflicting evidence." : "");
+    if (invalid || conflict || /contradict|conflict|both an inclusion and an exclusion/i.test(row.reason)) {
+        item.append(element("p", invalid ? row.evidence_verification.reason : conflict || row.reason, "form-error"));
+    }
+    if (row.quotation || !invalid && row.reason) {
+        const details = element("details", undefined, "requirement-details");
+        details.append(element("summary", row.quotation ? "Quotation and classification" : "Classification details"));
+        if (row.quotation) details.append(element("p", row.quotation, "quotation small"));
+        if (!invalid && row.reason) details.append(element("p", row.reason, "muted small"));
+        item.append(details);
     }
     const earlier = (row.previous_evidence ?? []).map((proof) =>
         evidenceButton(proof, result, "Highlight earlier evidence")).filter(Boolean);
@@ -262,13 +341,19 @@ function evidenceButton(row, result, label = "Highlight evidence") {
     return null;
 }
 
-function group(title, tone, items) {
+function group(title, tone, items, total = items.length) {
     const section = element("section", undefined, "requirement-group");
     const heading = element("h3");
-    heading.append(element("span", title, `badge ${tone}`));
+    heading.append(title, element("span", total, `badge ${tone}`));
     section.append(heading);
-    if (!items.length) section.append(element("p", "No items.", "small muted"));
-    else {
+    const meaning = {
+        Confirmed: "Decisions supported by verified client evidence.",
+        Unclear: "Decisions that need clarification or review.",
+        Missing: "Relevant information the client has yet to provide.",
+    }[title];
+    if (meaning) section.append(element("p", meaning, "muted small"));
+    if (!total) section.append(element("p", "No items.", "small muted"));
+    if (items.length) {
         const list = element("ul");
         list.append(...items);
         section.append(list);
@@ -281,9 +366,22 @@ function renderRequirements(result) {
     const rows = result.requirements;
     const excluded = (row) => row.status === "Confirmed" && row.polarity === "exclusion"
         && row.evidence_verification?.status === "Verified";
-    const groups = Object.entries(statuses).map(([status, tone]) =>
-        group(status, tone, rows.filter((row) => row.status === status && !excluded(row))
-            .map((row) => requirementItem(row, result))));
+    const optionalIds = new Set(result.clarifications.all_questions
+        .filter((question) => question.optional).flatMap((question) => question.requirement_ids));
+    const groups = Object.entries(statuses).map(([status, tone]) => {
+        const entries = rows.filter((row) => row.status === status && !excluded(row));
+        const optional = status === "Missing" ? entries.filter((row) => optionalIds.has(row.id)) : [];
+        const section = group(status, tone, entries.filter((row) => !optional.includes(row))
+            .map((row) => requirementItem(row, result)), entries.length);
+        if (optional.length) {
+            const details = element("details", undefined, "optional-details");
+            const list = element("ul");
+            list.append(...optional.map((row) => requirementItem(row, result)));
+            details.append(element("summary", `Optional details (${optional.length})`), list);
+            section.append(details);
+        }
+        return section;
+    });
     const exclusions = rows.filter(excluded).map((row) => requirementItem(row, result));
     if (exclusions.length) groups.push(group("Confirmed exclusions", "neutral", exclusions));
     if (result.manual_review.length) {
@@ -294,7 +392,9 @@ function renderRequirements(result) {
 }
 
 function visibleQuestions() {
-    return showAllQuestions ? analysis.clarifications.all_questions : analysis.clarifications.prioritised_questions;
+    return showAllQuestions
+        ? analysis.clarifications.all_questions.filter((question) => !question.optional)
+        : analysis.clarifications.prioritised_questions;
 }
 
 function answerEditor(decisionId, editorId, allowDefer = true) {
@@ -309,10 +409,11 @@ function answerEditor(decisionId, editorId, allowDefer = true) {
     approval.setAttribute("aria-describedby", error.id);
     defer.hidden = !allowDefer;
     const saving = get("clarifications").getAttribute("aria-busy") === "true";
-    for (const button of editor.querySelectorAll("[data-clarification-submit]")) button.disabled = saving;
+    for (const control of editor.querySelectorAll("button, textarea, input")) control.disabled = saving;
     const showError = (message = "") => {
         error.textContent = message;
         error.hidden = !message;
+        return error.isConnected;
     };
     answer.addEventListener("input", () => {
         approval.checked = false;
@@ -354,33 +455,74 @@ function answerEditor(decisionId, editorId, allowDefer = true) {
 function renderQuestions() {
     const { all_questions: all, prioritised_questions: first } = analysis.clarifications;
     const list = get("question-list");
-    list.replaceChildren(...visibleQuestions().map((question) => {
+    const available = visibleQuestions();
+    const optional = all.filter((question) => question.optional);
+    const selected = [...available, ...optional].find((question) => question.decision_id === selectedDecision)
+        ?? available[0];
+    selectedDecision = selected?.decision_id ?? null;
+    const renderItem = (question) => {
         const item = element("li");
-        const heading = element("h3", question.question);
-        const editor = answerEditor(question.decision_id, question.id);
-        item.append(element("span", question.priority, `badge ${priorities[question.priority] ?? "neutral"}`),
-            heading, element("p", question.reason, "muted small"));
-        if (question.suggested_options.length) {
+        const button = element("button", undefined, "decision-link");
+        button.type = "button";
+        button.setAttribute("aria-controls", "question-inspector");
+        button.setAttribute("aria-pressed", String(question === selected));
+        button.append(element("span", question.priority, `badge ${priorities[question.priority] ?? "neutral"}`),
+            element("span", question.decision_id.startsWith("design:") ? "Design preferences" : question.label));
+        button.addEventListener("click", () => {
+            if (selectedDecision !== question.decision_id) {
+                selectedDecision = question.decision_id;
+                renderQuestions();
+            }
+            focusInspector();
+        });
+        item.append(button);
+        return item;
+    };
+    list.replaceChildren(...available.map(renderItem));
+    const optionalPanel = get("optional-questions");
+    optionalPanel.hidden = !optional.length;
+    optionalPanel.querySelector("summary").textContent = `Optional details (${optional.length})`;
+    get("optional-question-list").replaceChildren(...optional.map(renderItem));
+    const inspector = get("question-inspector");
+    inspector.replaceChildren();
+    if (!selected) {
+        inspector.append(element("p", optional.length ? "No priority questions. Choose an optional detail to clarify it." : "No open clarification questions."));
+    } else {
+        const editor = answerEditor(selected.decision_id, selected.id);
+        const related = analysis.requirements.filter((item) => selected.requirement_ids.includes(item.id));
+        const hasEvidence = related.some((row) => verifiedSpan(row, analysis));
+        const prompt = hasEvidence && selected.requirement_kind !== "features"
+            ? selected.question.split(" Items to clarify — ")[0] : selected.question;
+        inspector.append(element("span", selected.priority, `badge ${priorities[selected.priority] ?? "neutral"}`),
+            element("h3", prompt));
+        if (selected.reason !== "No matching inclusion was found for this decision.") {
+            inspector.append(element("p", selected.reason, "muted small"));
+        }
+        for (const row of related) {
+            const evidence = evidenceButton(row, analysis);
+            if (evidence) inspector.append(element("p", row.quotation, "quotation small"), evidence);
+        }
+        if (selected.suggested_options.length) {
             const options = element("ul", undefined, "suggestions");
-            for (const option of question.suggested_options) {
+            for (const option of selected.suggested_options) {
                 const choice = element("li");
-                choice.append(element("strong", option.label), ` ${option.text}`);
-                const use = element("button", "Use suggestion", "text-button use-suggestion");
+                const use = element("button", option.text, "button secondary use-suggestion");
                 use.type = "button";
+                use.disabled = get("clarifications").getAttribute("aria-busy") === "true";
                 use.setAttribute("aria-label", `Use suggestion: ${option.text}`);
                 use.addEventListener("click", () => editor.prefill(option.text));
                 choice.append(use);
                 options.append(choice);
             }
-            item.append(options);
+            inspector.append(element("p", "Suggested answers require client approval.", "suggestion-note small"), options);
         }
-        item.append(editor.details);
-        return item;
-    }));
-    if (!all.length) list.append(element("li", "No open clarification questions."));
+        editor.details.open = true;
+        inspector.append(editor.details);
+    }
     const toggle = get("toggle-questions");
-    toggle.hidden = all.length <= first.length;
-    toggle.textContent = showAllQuestions ? "Show prioritised questions" : `Show all ${all.length} questions`;
+    const importantCount = all.length - optional.length;
+    toggle.hidden = importantCount <= first.length;
+    toggle.textContent = showAllQuestions ? "Show prioritised questions" : `Show all ${importantCount} priority questions`;
     toggle.setAttribute("aria-expanded", String(showAllQuestions));
     get("copy-questions").disabled = !all.length;
 }
@@ -390,18 +532,24 @@ function renderHistory(result) {
     const latest = new Map(result.clarification_history.filter((item) => item.outcome === "Confirmed")
         .map((item) => [item.entry.decision_id, item.id]));
     get("clarification-history").hidden = result.clarification_history.length === 0;
-    get("history-list").replaceChildren(...result.clarification_history.map((record) => {
+    get("history-list").replaceChildren(...result.clarification_history.map((record, index) => {
         const item = element("li");
-        const name = record.entry.decision_id.replaceAll("_", " ");
+        const name = record.target.label;
         const tone = { Confirmed: "good", Unclear: "warn", Deferred: "neutral", Conflict: "bad" }[record.outcome];
-        item.append(element("span", record.outcome, `badge ${tone}`),
-            element("h4", name), element("p", record.reason, "muted small"));
+        const titles = { Confirmed: "Resolved", Unclear: "Needs clarification", Conflict: "Conflict", Deferred: "Deferred" };
+        item.append(element("span", titles[record.outcome], `badge ${tone}`), element("h4", name));
+        const change = result.clarity_timeline[index + 1].clarity_percentage - result.clarity_timeline[index].clarity_percentage;
+        const date = record.entry.recorded_on ?? "Date not recorded";
+        const delta = change ? ` · ${change > 0 ? "+" : ""}${change.toFixed(2)} pp` : "";
+        item.append(element("p", date + delta, "muted small"));
+        if (record.entry.answer) item.append(element("p", record.entry.answer, "quotation small"));
+        const details = element("details");
+        details.append(element("summary", "Outcome details"), element("p", record.reason, "muted small"));
         if (record.evidence) {
-            item.append(element("p", record.attribution, "muted small"),
-                element("p", record.entry.answer, "quotation small"));
             const evidence = evidenceButton({ ...record.evidence, description: name }, result, "Highlight recorded answer");
-            if (evidence) item.append(evidence);
+            if (evidence) details.append(evidence);
         }
+        item.append(details);
         if (record.outcome === "Confirmed" && !open.has(record.entry.decision_id)
             && latest.get(record.entry.decision_id) === record.id) {
             const editor = answerEditor(record.entry.decision_id, record.id, false);
@@ -414,23 +562,66 @@ function renderHistory(result) {
 
 function renderBrief(result, preserved = {}) {
     brief.value = preserved.brief ?? result.project_brief_text;
-    const sections = Object.values(result.project_brief.categories);
-    const confirmed = sections.flatMap((section) => section.confirmed_requirements);
-    const unresolved = sections.flatMap((section) => section.to_be_confirmed);
-    get("brief-sections").replaceChildren(...[
-        ["Confirmed information", confirmed],
-        ["To be confirmed", unresolved],
-    ].map(([label, entries]) => {
-        const section = element("div");
-        section.append(element("h3", label));
-        if (!entries.length) section.append(element("p", "No items.", "muted small"));
-        else {
-            const list = element("ul");
-            list.append(...entries.map((item) => element("li", item.description, "small")));
-            section.append(list);
+    const { categories, confirmed_exclusions: exclusions } = result.project_brief;
+    const optional = [];
+    function decisionLink(item, label) {
+        const button = element("button", label, "text-button inline-decision");
+        button.type = "button";
+        button.addEventListener("click", () => openDecision(item));
+        return button;
+    }
+    const sections = categoryOrder.flatMap((category) => {
+        const data = categories[category];
+        const section = element("section", undefined, "document-section");
+        const content = element("ul");
+        section.append(element("h3", category), content);
+        for (const item of data.confirmed_requirements) {
+            const entry = element("li", item.description, "confirmed-entry");
+            if (item.delegated) entry.append(" ", element("span", "Delegated choice", "badge neutral"));
+            content.append(entry);
         }
-        return section;
-    }));
+        for (const item of data.stated_details) {
+            const entry = element("li");
+            entry.append(element("strong", `${item.label}: `), item.description);
+            if (item.detail) entry.append(" ", decisionLink(item, `Confirm ${item.detail.toLowerCase()}`));
+            content.append(entry);
+        }
+        for (const item of data.to_be_confirmed) {
+            if (item.optional) {
+                optional.push(item);
+            } else if (!item.shown_as_stated) {
+                const entry = element("li");
+                entry.append(decisionLink(item, item.description));
+                content.append(entry);
+            }
+        }
+        return content.children.length ? [section] : [];
+    });
+    if (exclusions.length) {
+        const section = element("section", undefined, "document-section");
+        const items = element("ul");
+        items.append(...exclusions.map((item) => element("li", item.description)));
+        section.append(element("h3", "Confirmed exclusions"), items);
+        sections.push(section);
+    }
+    if (optional.length) {
+        const details = element("details", undefined, "optional-details");
+        const list = element("ul");
+        const previous = get("brief-optional");
+        details.id = "brief-optional";
+        details.open = previous?.open ?? false;
+        for (const item of optional) {
+            const row = element("li");
+            const label = item.shown_as_stated ? "Refine design preferences" : item.description;
+            row.append(decisionLink(item, label));
+            list.append(row);
+        }
+        details.append(element("summary", "Optional details"), list);
+        sections.push(details);
+    }
+    get("brief-sections").replaceChildren(...sections);
+    get("updated-request-text").textContent = result.updated_request_text;
+    updateBriefLabel();
     const items = get("checklist-items");
     items.replaceChildren(...result.deliverables_checklist.map((entry) => {
         const item = element("li");
@@ -454,12 +645,13 @@ function render(result, preserved) {
     renderQuestions();
     renderHistory(result);
     renderBrief(result, preserved);
-    get("empty-overview").hidden = true;
     get("overview-results").hidden = false;
-    get("analysis-results").hidden = false;
+    setRequestMode(false);
+    showView(activeView);
 }
 
 function workspaceStatus(message) {
+    get("restore-shortcut").hidden = !savedAvailable;
     get("workspace-status").textContent = `Local saving is ${savingEnabled ? "on" : "off"}. ${message}`;
 }
 
@@ -556,6 +748,7 @@ async function restoreWorkspace() {
         input.value = saved.request;
         updateRequestCount();
         render(result, { checked: new Set(saved.checked_ids), brief: saved.edited_brief ?? undefined });
+        showView("brief", true);
         if (saved.edited_brief !== null) {
             get("brief-feedback").textContent = "Your saved edits were restored. Reset to generated brief to load the recalculated text.";
         }
@@ -574,9 +767,35 @@ async function restoreWorkspace() {
 
 function setClarificationLoading(loading, statusMessage = "") {
     get("clarifications").setAttribute("aria-busy", String(loading));
-    for (const button of document.querySelectorAll("[data-clarification-submit]")) button.disabled = loading;
+    for (const control of document.querySelectorAll(".answer-form :is(button, textarea, input), .use-suggestion")) {
+        control.disabled = loading;
+    }
     setLoading(loading, loading ? "Updating the analysis…" : statusMessage);
 }
+
+function confirmedAnswerFeedback(previous, result, record) {
+    const { category, decision_id: decision } = record.target;
+    const stillOpen = result.clarifications.all_questions.some((question) => question.decision_id === decision);
+    const headline = stillOpen
+        ? "Answer accepted. Review the remaining evidence for this decision."
+        : "Answer accepted. Decision resolved.";
+    const before = previous.clarity_score.overall_percentage;
+    const after = result.clarity_score.overall_percentage;
+    if (before !== after) return `${headline} Clarity: ${before}% → ${after}%.`;
+    const section = result.clarity_score.categories[category];
+    const beforeSection = previous.clarity_score.categories[category];
+    const gateChanged = previous.critical_gate.resolved_count !== result.critical_gate.resolved_count
+        || previous.critical_gate.status !== result.critical_gate.status;
+    const gateUpdate = gateChanged ? " The critical gate was updated." : "";
+    if (section && section.contribution === beforeSection?.contribution) {
+        const credit = section.contribution === section.weight
+            ? `already contributed all ${section.weight} points`
+            : `still contributes ${section.contribution} points`;
+        return `${headline}${gateUpdate} Clarity is unchanged: ${category} ${credit}.`;
+    }
+    return `${headline}${gateUpdate} Overall clarity remains ${after}%.`;
+}
+
 
 async function applyClarification(update, showError) {
     if (!analysis || pending) return;
@@ -584,10 +803,15 @@ async function applyClarification(update, showError) {
     const controller = new AbortController();
     pending = controller;
     const status = get("clarification-status");
+    status.classList.remove("conflict");
     status.textContent = update.action === "defer" ? "Deferring decision…" : "Recording client answer…";
     showError();
     setClarificationLoading(true);
     let completionMessage = "";
+    let receivedAnswer = false;
+    const reportFailure = (message) => {
+        status.textContent = showError(message) ? "" : message;
+    };
     try {
         const response = await fetch(form.dataset.clarifyEndpoint, {
             method: "POST",
@@ -602,10 +826,10 @@ async function applyClarification(update, showError) {
         const result = await response.json();
         if (pending !== controller) return;
         if (!response.ok) {
-            status.textContent = "";
-            showError(result.error ?? "The clarification could not be recorded.");
+            reportFailure(result.error ?? "The clarification could not be recorded.");
             return;
         }
+        receivedAnswer = true;
         const edited = brief.value !== normalizeLineEndings(current.project_brief_text);
         const checked = new Set(current.deliverables_checklist.filter((item) => get(item.id)?.checked).map((item) => item.id));
         render(result, { checked, brief: edited ? brief.value : undefined });
@@ -613,14 +837,24 @@ async function applyClarification(update, showError) {
             get("brief-feedback").textContent = "Your edits were kept. Reset to generated brief to load the updated text.";
         }
         const record = result.clarification_history.at(-1);
-        status.textContent = record.reason;
-        status.focus({ preventScroll: true });
+        status.classList.toggle("conflict", record.outcome === "Conflict");
+        const outcome = {
+            Confirmed: confirmedAnswerFeedback(current, result, record),
+            Unclear: "Answer recorded, but the decision remains open.",
+            Conflict: "Conflict with an earlier requirement. Review both sources before changing the decision.",
+            Deferred: "Decision deferred.",
+        };
+        status.textContent = [outcome[record.outcome], record.outcome === "Unclear" ? record.reason : ""]
+            .filter(Boolean).join(" ");
+        status.focus();
+        status.scrollIntoView({ block: "nearest" });
         completionMessage = "Analysis complete.";
         saveWorkspace();
     } catch {
         if (pending !== controller) return;
-        status.textContent = "";
-        showError("The clarification could not be recorded. Check your connection and try again.");
+        reportFailure(receivedAnswer
+            ? "The answer was returned, but the updated workspace could not be displayed."
+            : "The clarification could not be recorded. Check your connection and try again.");
     } finally {
         if (pending === controller) {
             pending = null;
@@ -661,6 +895,7 @@ form.addEventListener("submit", async (event) => {
             return;
         }
         render(result);
+        showView("brief", true);
         saveWorkspace();
         setLoading(false, "Analysis complete.");
     } catch {
@@ -730,7 +965,58 @@ get("new-workspace").addEventListener("click", () => {
     replaceInput("");
     clearSavedWorkspace("New workspace started.");
 });
-brief.addEventListener("input", saveWorkspace);
+function updateBriefLabel() {
+    const edited = analysis && brief.value !== normalizeLineEndings(analysis.project_brief_text);
+    if (get("brief-editor").hidden) get("edit-brief").textContent = edited ? "Edited copy" : "Edit text";
+    else get("edit-brief").textContent = "View structured brief";
+}
+
+function setBriefEditing(editing) {
+    get("brief-editor").hidden = !editing;
+    get("brief-sections").hidden = editing;
+    get("edit-brief").setAttribute("aria-expanded", String(editing));
+    updateBriefLabel();
+}
+
+for (const button of viewButtons) {
+    button.addEventListener("click", () => showView(button.dataset.view, true));
+}
+document.querySelector(".brand").addEventListener("click", (event) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (analysis) {
+        setRequestMode(false);
+        showView("brief", true);
+    } else input.focus();
+});
+get("review-blockers").addEventListener("click", () => {
+    const critical = analysis.clarifications.all_questions.find((item) => item.priority === "Critical");
+    if (critical) openDecision(critical);
+});
+get("open-insights").addEventListener("click", () => showView("insights", true));
+get("edit-request").addEventListener("click", () => {
+    setRequestMode(true);
+    input.focus();
+});
+get("start-over").addEventListener("click", () => get("new-workspace").click());
+get("back-to-brief").addEventListener("click", () => {
+    setRequestMode(false);
+    showView(activeView, true);
+});
+get("restore-shortcut").addEventListener("click", () => {
+    get("storage-panel").open = true;
+    get("restore-workspace").focus();
+    void restoreWorkspace();
+});
+get("edit-brief").addEventListener("click", () => {
+    const editing = get("brief-editor").hidden;
+    setBriefEditing(editing);
+    if (editing) brief.focus();
+});
+brief.addEventListener("input", () => {
+    updateBriefLabel();
+    saveWorkspace();
+});
 get("checklist-items").addEventListener("change", saveWorkspace);
 get("clear-highlight").addEventListener("click", () => {
     clearHighlight();
@@ -746,6 +1032,7 @@ get("reset-brief").addEventListener("click", () => {
     if (brief.value !== normalizeLineEndings(analysis.project_brief_text)
         && !window.confirm("Replace your edited brief with the generated brief?")) return;
     brief.value = analysis.project_brief_text;
+    updateBriefLabel();
     get("brief-feedback").textContent = "Generated brief restored.";
     saveWorkspace();
 });
@@ -780,11 +1067,16 @@ async function copyText(text, feedbackId, label) {
     }
 }
 
+get("copy-updated-request").addEventListener("click", () => {
+    if (analysis) return copyText(analysis.updated_request_text, "updated-request-feedback", "Updated request");
+});
 get("copy-brief").addEventListener("click", () => copyText(brief.value, "brief-feedback", "Brief"));
 get("copy-questions").addEventListener("click", () => {
     if (!analysis) return;
-    const text = showAllQuestions
-        ? visibleQuestions().map((item, index) => [
+    const expanded = get("optional-questions").open;
+    const questions = expanded ? analysis.clarifications.all_questions : visibleQuestions();
+    const text = showAllQuestions || expanded || !questions.length
+        ? (questions.length ? questions : analysis.clarifications.all_questions).map((item, index) => [
             `${index + 1}. [${item.priority}] ${item.question}`,
             ...item.suggested_options.map((option) => `   - ${option.label} ${option.text}`),
         ].join("\n")).join("\n")
@@ -798,5 +1090,7 @@ get("copy-checklist").addEventListener("click", () => {
     return copyText(text, "checklist-feedback", "Checklist");
 });
 
+get("source-panel").open = wideLayout.matches;
 onInput();
 inspectSavedWorkspace();
+get("load-example").disabled = false;

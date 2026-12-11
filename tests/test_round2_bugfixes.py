@@ -144,10 +144,8 @@ def test_bug3_vague_or_count_only_page_answers_stay_unclear(bad_answer):
     result = replay_clarifications(request, [], update)
     event = result["clarification_history"][-1]
     assert event["outcome"] == "Unclear"
-    gate_page = next(
-        d for d in result["critical_gate"]["decisions"] if d["decision_id"] == "page_scope"
-    )
-    assert gate_page["status"] == "Unresolved"
+    assert "page_scope" not in {d["decision_id"] for d in result["critical_gate"]["decisions"]}
+    assert any(q["decision_id"] == "page_scope" for q in result["clarifications"]["all_questions"])
 
 
 # --- Bug 4: Critical gate status when no project type is detected ---
@@ -180,7 +178,7 @@ def test_bug4_known_project_type_keeps_existing_status_label():
 
 
 def test_bug5_manual_review_span_excludes_trailing_matched_budget_context():
-    text = "Need a portfolio website by next Friday, budget 20k INR"
+    text = "Need a portfolio website with embossed QR panels, budget 20k INR"
     result = analyse_request(text)
     budget = next(row for row in result["requirements"] if row["category"] == "Budget")
     assert budget["description"] == "20k INR"
@@ -189,7 +187,7 @@ def test_bug5_manual_review_span_excludes_trailing_matched_budget_context():
 
     assert len(result["manual_review"]) == 1
     review = result["manual_review"][0]
-    assert review["quotation"] == "by next Friday"
+    assert review["quotation"] == "with embossed QR panels"
     assert "budget" not in review["quotation"].casefold()
     assert text[review["start"]:review["end"]] == review["quotation"]
 

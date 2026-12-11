@@ -8,6 +8,7 @@ from .brief_generator import generate_project_review
 from .classifier import classify
 from .clarity_score import calculate_clarity_score
 from .critical_gate import evaluate_critical_gate
+from .deadlines import DEADLINE_PATTERN, interpret_deadline, today_ist
 from .evidence import verify_requirement
 
 
@@ -16,7 +17,7 @@ _LIBRARY = json.loads(
     .read_text(encoding="utf-8")
 )
 _RULES = [
-    (rule, re.compile(rule["pattern"], re.IGNORECASE))
+    (rule, DEADLINE_PATTERN if rule["id"] == "deadline" else re.compile(rule["pattern"], re.IGNORECASE))
     for rule in _LIBRARY["rules"]
 ]
 _CONTEXT = {
@@ -68,7 +69,20 @@ _USER_ACTIVITY = re.compile(
     r"(?:pay|book|cancel|confirm|approve|receive|wait|respond|register|spend)s?\b",
     re.IGNORECASE,
 )
-_PROJECT_DELIVERY = re.compile(r"\b(?:deadline|deliver(?:ed|y)?|launch|ship|go live)\b", re.IGNORECASE)
+_PROJECT_DELIVERY = re.compile(
+    r"\b(?:deadline|deliver(?:ed|y)?|launch|go live|finish|complete|need (?:it|this|that))\b",
+    re.IGNORECASE,
+)
+_OPERATIONAL_TIME = re.compile(
+    r"\b(?:(?:customer|order|parcel|service)\s+delivery\b|(?:customer|service|payment|invoice|booking|reservation|subscription|renewal|shipping)"
+    r"\s+(?:deadline|dates?|window|period|is due|due|closes?|renews?)|"
+    r"(?:bookings?|reservations?|subscriptions?|appointments?)\s+(?:close|open|renew|expire|end))\b",
+    re.IGNORECASE,
+)
+_OPTIONAL_FEATURE = re.compile(r"\s+(?:is|are)\s+optional\b", re.I)
+_GENERIC_PRODUCT = re.compile(r"(?:web\s*sites?|apps?|applications?|software|platforms?)", re.I)
+_PRODUCT_REFERENCE = re.compile(r"\b(?:the|this|existing|our)\s*$", re.I)
+_HYPOTHETICAL = re.compile(r"\b(?:if|when)\s+(?:we|i|you|the client)\s+(?:ever\s+)?(?:need|want|decide|choose|add)\b", re.I)
 _TRAILING_DECISION_CONTEXT = {
     "budget": re.compile(
         r"(?:(?:\s*[,:-]\s*|\s+)(?:(?:my|our|the)\s+)?(?:budget|project cost)(?:\s+(?:is|of|for))?|"
@@ -162,9 +176,40 @@ def _budget_match(match, previous_budget_end=0):
     return bool(_MONEY_ONLY.fullmatch(local_prefix + suffix))
 
 
-def _deadline_match(match):
-    return not _USER_ACTIVITY.search(match.string[:match.start()]) or bool(
-        _PROJECT_DELIVERY.search(match.string[:match.end()])
+def _deadline_match(match, explicit_project=False):
+    clause = match.string
+    prefix = clause[:match.start()]
+    local = re.split(r",|\band\b", prefix, flags=re.I)[-1]
+    suffix = clause[match.end():]
+    same_part = re.split(r",|\band\b", suffix, maxsplit=1, flags=re.I)[0]
+    context = local + match.group() + same_part
+    if _USER_ACTIVITY.search(local) or _OPERATIONAL_TIME.search(context):
+        return False
+    if re.search(
+        r"\b(?:subscriptions?|renewals?|expir(?:es?|y|ation)|maintenance|support|refunds?|"
+        r"cancellations?|shipping|invoices?|appointments?)\b", local, re.I,
+    ) and not _PROJECT_DELIVERY.search(local):
+        return False
+    if re.search(r"^\s*(?:for|per)\s+(?:a\s+)?(?:customer|booking|maintenance|subscription)\b", suffix, re.I):
+        return False
+    wording = match.group()
+    return (
+        not clause[:match.start()].strip(" :,-") and not suffix.strip(" :,-")
+        or bool(_PROJECT_DELIVERY.search(prefix))
+        or (explicit_project or re.search(r"\b(?:need|want|require)\b", prefix, re.I))
+        and bool(re.match(r"(?:by|before|within|in|no later than)\b", wording, re.I))
+        or bool(re.fullmatch(r"ASAP|as soon as possible|quickly|urgently|soon|deadline.*", wording, re.I))
+    )
+
+
+def _is_product_reference(clause, match, rule, requirements):
+    return (
+        rule["decision"] == "objective"
+        and _GENERIC_PRODUCT.fullmatch(match.group())
+        and _PRODUCT_REFERENCE.search(clause[:match.start()])
+        and any(row.get("project_type") == rule["project_type"]
+                and row["status"] == "Confirmed" and row["polarity"] == "inclusion"
+                for row in requirements)
     )
 
 
@@ -190,7 +235,7 @@ def _review_gap(text, source_id, start, end, review, next_decision=None):
     })
 
 
-def extract_request(text: str, source_id: str = "client_request") -> dict:
+def extract_request(text: str, source_id: str = "client_request", *, today=today_ist) -> dict:
     """Extract JSON-ready requirements and review spans for one intact source.
 
     Offsets are zero-based Python character indices with an exclusive end.
@@ -203,6 +248,7 @@ def extract_request(text: str, source_id: str = "client_request") -> dict:
     if not isinstance(source_id, str) or not source_id.strip():
         raise ValueError("Source identifier must be a non-empty string.")
 
+    reference_date = today()
     requirements = []
     review = []
     seen = set()
@@ -213,14 +259,22 @@ def extract_request(text: str, source_id: str = "client_request") -> dict:
         clause = text[clause_start:clause_end]
         matches = []
         previous_budget_end = 0
-        for match, rule in _matches(clause):
+        clause_matches = list(_matches(clause))
+        project_mentioned = any(rule["decision"] == "objective" for _, rule in clause_matches)
+        for match, rule in clause_matches:
             if rule["decision"] == "budget":
                 if not _budget_match(match, previous_budget_end):
                     continue
                 previous_budget_end = match.end()
-            elif rule["decision"] == "deadline" and not _deadline_match(match):
+            elif rule["decision"] == "deadline" and not _deadline_match(match, project_mentioned):
                 continue
-            matches.append((match, rule))
+            if rule["id"] == "payments" and match.group().lower() in {"payment", "payments"} and not (
+                re.search(r"\b(?:no|not|without|exclude|accept|add|include|support|enable|need|want|with)\b",
+                          clause[:match.start()], re.I)
+            ):
+                continue
+            if not _is_product_reference(clause, match, rule, requirements):
+                matches.append((match, rule))
         previous_end = 0
         context_start = 0
         previous_decision = None
@@ -247,6 +301,9 @@ def extract_request(text: str, source_id: str = "client_request") -> dict:
             # A design adjective before a project type is a separate decision.
             if rule["decision"] == "objective":
                 cues.pop("vagueness", None)
+            hypothetical = _HYPOTHETICAL.search(clause[:start])
+            if hypothetical:
+                cues.setdefault("uncertainty", hypothetical.start())
             if question:
                 cues["question"] = True
             suffix = clause[end:following_start]
@@ -259,6 +316,12 @@ def extract_request(text: str, source_id: str = "client_request") -> dict:
                 cues.setdefault("uncertainty", end)
                 end += trailing_cue.end()
 
+            optional = _OPTIONAL_FEATURE.match(suffix) if rule["decision"] == "features" else None
+            if optional:
+                cues.setdefault("uncertainty", end)
+                end += optional.end()
+            if rule["decision"] == "design" and not rule.get("delegated"):
+                cues.setdefault("vagueness", start)
             exclusion = "negation" in cues
             status, reason = classify(set(cues), exclusion)
             evidence_start = min(start, cues.get("negation", start), cues.get("uncertainty", start))
@@ -275,14 +338,41 @@ def extract_request(text: str, source_id: str = "client_request") -> dict:
                 "reason": reason,
                 **_evidence(text, source_id, clause_start + evidence_start, clause_start + evidence_end),
             }
+            if rule["decision"] == "deadline":
+                timing = interpret_deadline(match.group(), reference_date)
+                requirement["deadline_kind"] = timing.kind
+                if timing.reason and (status == "Confirmed" or not exclusion and not question):
+                    requirement.update(status="Unclear", reason=timing.reason)
+                if timing.detail:
+                    requirement["unresolved_detail"] = timing.detail
+                if timing.value:
+                    requirement["decision_value"] = timing.value
+            if rule["decision"] == "design" and status == "Unclear" and exclusion is False and set(cues) <= {"vagueness"}:
+                requirement["stated_preference"] = True
+            if rule.get("delegated") and not exclusion and status == "Confirmed":
+                requirement["delegated"] = True
+                requirement["decision_id"] = rule["decision"]
             requirements.append(requirement)
             if "project_type" in rule:
                 requirement["project_type"] = rule["project_type"]
             if rule["decision"] in _SINGLE_DECISIONS:
                 requirement["decision_id"] = rule["decision"]
-                requirement["decision_value"] = match.group()
+                if rule["decision"] == "budget":
+                    requirement["decision_value"] = match.group()
             if rule["decision"] == "features":
+                if status == "Unclear" and "uncertainty" in cues and not exclusion:
+                    requirement["tentative_feature"] = True
                 key = _feature_key(match.group())
+                if rule["id"] == "payments" and key in {
+                    "any payment system", "payment system", "payment facility", "payment gateway",
+                    "payment option", "online payment option", "online payment facility", "online payment system",
+                    "online payment gateway", "accept payments", "accept online payments",
+                }:
+                    key = "online payment"
+                if rule["id"] == "login" and key == "secure login":
+                    key = "login"
+                if rule["id"] == "booking" and re.search(r"book tables?", key):
+                    key = "online table booking"
                 requirement["decision_id"] = f"feature:{key}"
                 by_feature.setdefault(key, []).append(requirement)
             if rule["decision"] == "payment_provider":
@@ -305,6 +395,11 @@ def extract_request(text: str, source_id: str = "client_request") -> dict:
                 previous_decision = rule["decision"]
 
         _review_gap(text, source_id, clause_start + previous_end, clause_end, review)
+
+    # Urgency adds no separate unresolved decision when a concrete deadline is stated.
+    if any(row.get("deadline_kind") in {"specified", "duration"} and row["status"] == "Confirmed"
+           and row["polarity"] == "inclusion" for row in requirements):
+        requirements = [row for row in requirements if row.get("deadline_kind") != "urgency"]
 
     for group in by_feature.values():
         confirmed = [item for item in group if item["status"] == "Confirmed"]
@@ -371,9 +466,9 @@ def refresh_analysis(analysis: dict, latest=None) -> dict:
     return {**updated, **generate_project_review(updated)}
 
 
-def analyse_request(text: str, source_id: str = "client_request") -> dict:
+def analyse_request(text: str, source_id: str = "client_request", *, today=today_ist) -> dict:
     return refresh_analysis({
-        **extract_request(text, source_id),
+        **extract_request(text, source_id, today=today),
         "sources": {source_id: text},
         "clarification_history": [],
     })

@@ -169,7 +169,7 @@ Restoration similarly sends the original request and recorded history to the ser
 ## Application workflow
 
 1. Open the [live workspace](https://briefready-zlm9.onrender.com/) and paste a client request, or select **Load example**.
-2. Select **Analyse request**. Review the clarity score, category breakdown and independent critical gate.
+2. Select **Create project brief**. Review the clarity score, category breakdown and independent critical gate.
 3. Inspect Confirmed, Unclear and Missing requirements, exclusions and unanalysed text. Click verified evidence to highlight its exact source span.
 4. Review critical questions first, then high and normal priority questions. Copy questions to send to the client.
 5. Record an actual client-approved answer. A suggestion can prefill an answer, but only an explicitly approved, sufficiently specific answer can confirm a decision.
@@ -188,6 +188,10 @@ Restoration similarly sends the original request and recorded history to the ser
 | Confirmed | Explicitly stated, with valid evidence for an extracted item | “I need online payments.” |
 | Unclear | Vague, uncertain, conflicting or unsupported | “Maybe add online payments.” |
 | Missing | Relevant decision not identified | No delivery deadline stated |
+
+One deterministic deadline interpreter serves extraction and clarification. It recognises common named and numeric calendar dates, delivery durations, relative calendar references, approximations and vague urgency. It validates calendar values against an injectable IST reference date, retains the quoted timing, and asks about missing years, ambiguous formats or impossible dates. An unanchored duration is kept as a duration. Operational dates are filtered using nearby wording.
+
+Project and capability rules cover varied website and software vocabulary. Broad statements such as a modern design, a fast site or a mobile-friendly interface are retained at the level specified by the client. Measurable targets remain open. Repeated generic mentions do not create new products and common industry features are never inferred. Explicit developer delegation remains distinct from omitted information.
 
 Polarity is independent of status: “I don't need online payments” can be a confirmed exclusion, not a deliverable. Missing decisions have no fabricated source quote. Recognised contradictions retain evidence rather than silently selecting one statement. Unmatched text is flagged for human review.
 
@@ -241,27 +245,27 @@ The weights and threshold are provisional heuristics, not empirically calibrated
 
 `engine/critical_gate.py` selects a profile and checks applicable critical decisions directly from requirement records.
 
-| Website profile | Software profile |
+| Policy | What the gate checks |
 | --- | --- |
-| Project scope | Project scope |
-| Page scope | Software deliverables |
-| Main functionality | Main functionality |
-| Content responsibility | Delivery deadline |
-| Delivery deadline | |
+| Always, for a known profile | Specific project scope and confirmed core functionality. An explicitly tentative extra feature is an advisory question when core functionality is independently confirmed. |
+| Conditional | Website page scope and content ownership when raised, software deliverables when specified, a stated project deadline, conflicting project budgets, a requested booking's operating workflow, and a named or explicitly delegated payment provider. An explicit feature exclusion can settle its own workflow decision. |
+| Advisory by default | Unstated page structure, content ownership and deadlines, routine provider selection, design, hosting and other implementation choices. Omission never implies delegation. |
 
-Conditional rules add relevant decisions, such as booking workflow or payment provider, when applicable. Unknown or ambiguous project types require review.
+The gate shows which decisions apply to the current evidence. Its denominator can grow as a client makes a new commitment. Unknown or mixed project types require manual review. Explicit delegation records who can choose an implementation detail and carries no invented design or vendor specification.
 
 A decision is resolved when the evidence is valid, the answer is sufficiently specific and confirmed, and no unresolved contradiction remains. The gate passes only when all applicable critical decisions are resolved. A high score, even 100%, does not override a blocker. Passing only means the predefined checks are satisfied, not that development is guaranteed to succeed.
 
 ### 5. Brief, checklist and clarification generation
 
-`engine/brief_generator.py` converts verified confirmed information into a structured brief and plain-text output. Unresolved fields are marked **To be confirmed**. Confirmed exclusions are separate. Checklist entries represent confirmed products, pages and functional deliverables, retain supporting requirement IDs and exclude budgets, deadlines and unsupported items.
+`engine/brief_generator.py` converts verified confirmed information into a structured brief and plain-text output. The brief preserves stated preferences and timing, identifies open details, and collapses optional prompts. Confirmed exclusions are separate. Checklist entries represent confirmed products, pages and functional deliverables, retain supporting requirement IDs and exclude budgets, deadlines and unsupported items.
 
-`engine/clarification.py` creates questions for unresolved requirements, gate-only decisions and manual-review text. Critical blockers come first, followed by high-priority scope/functionality/cost/deadline questions and normal-priority gaps. Up to five form the immediate list, and all remain available. Template options are labelled **Suggestion — not from client.** and do not affect scoring.
+`engine/clarification.py` creates questions for unresolved requirements, gate-only decisions and manual-review text. Critical blockers come first, followed by high-priority scope/functionality/cost/deadline questions and normal-priority gaps. Up to five priority questions form the immediate list. Optional implementation prompts are collapsed in the workspace and remain available for clarification. Existing scoring decisions and weights are preserved. Candidate answers are context-aware where the rules support it. The frontend prefills concrete choices and resets approval. In the API and copied questions, suggestions retain the label **Suggestion — not from client.** Budgets and dates require the actual client answer. Concrete options use the same validator as custom answers. Page options respect stated page counts and named pages, content options identify the relevant assets, and provider options respect explicit exclusions.
+
+**Copy updated request** is beside **Copy brief**. **Preview updated request** is separate. These actions provide a client-facing summary of verified requirements, exclusions, delegations and pending decisions. The text is regenerated after analysis, clarification and restoration. Manually edited brief text has no effect on it.
 
 ### 6. Assisted iterative clarification
 
-`engine/clarification_updates.py` validates a target decision, answer and explicit approval, then replays the history and updates the existing decision with traceable evidence. Vague or irrelevant answers remain unclear when validation cannot establish specificity. Deferral does not improve the score. Conflicting confirmed answers preserve the evidence and reopen the decision. Scores, gate, brief, checklist and questions are regenerated after updates.
+`engine/clarification_updates.py` validates a target decision, answer and explicit approval, then replays the history and reconciles the answer with the requirement rows it covers. The original quotations remain in the evidence history. A named page list can resolve an agreed count without granting duplicate scoring credit. Vague or irrelevant answers remain unclear when validation cannot establish specificity. Deferral does not improve the score. Conflicting confirmed answers preserve the evidence and reopen the decision. Scores, gate, brief, checklist and questions are regenerated after updates.
 
 The backend returns the first and current scores, the difference in percentage points, and an entry-by-entry timeline. A clarification can increase, decrease or leave the score unchanged. The browser preserves compatible checklist states and manually edited brief text.
 
@@ -296,20 +300,22 @@ Initial classifications: **3 Confirmed, 2 Unclear, 4 Missing**.
 | Acceptance criteria | 0 | 0 |
 | **Total** | | **56.25%** |
 
-The gate starts at **Not passed — 2 of 6 resolved**. Project scope and main functionality are resolved; page scope, content responsibility, delivery deadline and booking workflow remain open. The initial checklist contains the restaurant website and online table booking. No pages or booking workflow are invented.
+The gate starts at **Not passed — 2 of 4 resolved**. Project scope and main functionality are resolved. The deadline and booking workflow block the gate. Page scope and content ownership are advisory until raised. The initial checklist contains the restaurant website and online table booking. No pages or booking workflow are invented.
 
 The following synthetic demonstration answers were submitted with the approval flag set during testing.
 
 | Step | Recorded answer | Clarity | Critical gate |
 | --- | --- | ---: | --- |
-| Initial | — | 56.25% | Not passed (2/6) |
-| Deadline | 2026-12-20 | 61.25% | Not passed (3/6) |
-| Pages | Home page and menu page | 73.75% | Not passed (4/6) |
+| Initial | — | 56.25% | Not passed (2/4) |
+| Deadline | 2026-12-20 | 61.25% | Not passed (3/4) |
+| Pages | Home page and menu page | 73.75% | Not passed (4/5) |
 | Content | The client will provide the content. | 78.75% | Not passed (5/6) |
 | Booking | Staff review and approve each booking. | 78.75% | Passed (6/6) |
 | Contradictory deadline | 2026-12-22 | 73.75% | Not passed (5/6) |
 
 The booking step demonstrates gate independence: resolving a blocker need not increase the score. The conflict demonstrates that additional information does not always improve clarity. The graph appears after clarification history is recorded.
+
+The informal variant, “Build a modern restaurant website with online table booking and any payment system. My budget is ₹15,000. I need it with 30 december,” starts at **56.25% and 2 of 4 critical decisions resolved**. Payment is confirmed, provider selection is advisory, and the date needs a year. See the [testing report](docs/testing_report.md#earlier-requirement-intelligence-refinement) for both demonstrations.
 
 ## API
 
@@ -346,7 +352,7 @@ Clarification request example:
 
 Use `decision_id` from the returned question data. Populate `history` with the `entry` object from each prior `clarification_history` record, in order. When a new update is recorded via `/api/clarify`, the server stamps its `entry` with `recorded_on` (`YYYY-MM-DD`, using India Standard Time, `UTC+05:30`); during `/api/clarify` replay and `/api/restore`, date validation checks each entry against its own `recorded_on` (legacy entries without `recorded_on` fall back to the server's current IST date, and invalid or future `recorded_on` values return HTTP 400). A deferral uses an update such as `{"action":"defer","decision_id":"page_scope"}`. Restoration accepts exactly `request` and `history`. An empty history restores the initial analysis.
 
-All three analysis endpoints share the same response structure. It includes `original_request`, `source_id`, `sources`, `requirements`, `manual_review`, `clarification_history`, `clarity_score`, `clarity_progress`, `clarity_timeline`, `critical_gate`, `project_brief`, `project_brief_text`, `deliverables_checklist` and `clarifications`. The initial response has an empty clarification history and one timeline point. `GET /health` returns HTTP 200 with `{"status":"ok"}`.
+All three analysis endpoints share the same response structure. It includes `original_request`, `source_id`, `sources`, `requirements`, `manual_review`, `clarification_history`, `clarity_score`, `clarity_progress`, `clarity_timeline`, `critical_gate`, `project_brief`, `project_brief_text`, `updated_request_text`, `deliverables_checklist` and `clarifications`. The initial response has an empty clarification history and one timeline point. `GET /health` returns HTTP 200 with `{"status":"ok"}`.
 
 The API validates input types, approval flags and history, and recalculates derived state. Original requests are limited to 10,000 characters, answers to 600 characters and sessions to 20 history entries. The JSON body limit is 160 KiB for analysis and 320 KiB for clarification and restoration. JSON errors use an `error` field. Analysis and health responses use `Cache-Control: no-store`.
 
@@ -428,14 +434,16 @@ Local results as of 11 December 2026:
 
 | Check | Result |
 | --- | --- |
-| Python suite on Windows | 280 passed and 1 POSIX-only test skipped (281 collected) |
+| Python suite on Windows | 425 passed, 1 POSIX-only skip and 1 strict expected failure (427 collected) |
 | JavaScript suite | 8 passed |
-| Total passing tests across the two suites | 288 |
-| Labelled release-candidate scenarios | 24 passed |
-| Phase 10 local browser checks | Headless Chrome 158.0.8127.108 and Edge 158.0.4370.61 at 1440, 768 and 390 px |
+| Total passing tests across the two suites | 433 |
+| Labelled scenarios | 44 earlier passes; 39 of 40 primary generalisation checks and 10 of 10 narrow holdout checks passed |
+| Final local browser checks | Headless Chrome and Edge 158 at 1440, 1280, 1024, 768 and 390 CSS pixels. Both browsers verified the clarification workflow and updated request clipboard contents. |
 | Dependency and whitespace checks | Passed, with Windows line-ending notices |
 
 Coverage includes extraction, evidence, score invariants, gate independence, generation, clarification, replay, API validation, safe rendering and local storage. The 24 scenarios are regression cases, not an independently validated extraction accuracy benchmark. The POSIX-only test was not reported as executed on Render; successful Gunicorn startup is separate evidence.
+
+See [release verification](docs/testing_report.md#round-2-release-verification) and [the 50-case evaluation](docs/generalisation_evaluation.md) for actual outputs and limitations.
 
 ### Local performance
 
@@ -456,7 +464,7 @@ See [testing report](docs/testing_report.md) and [independent testing checklist]
 
 The public Render demo was reachable over HTTPS on **10 December 2026**. The homepage and `/health` returned HTTP 200, and `/static/workspace_storage.mjs` returned HTTP 200 with a JavaScript MIME type. Commit [`b9873ab`](https://github.com/vishalchandrasekar111/BriefReady/commit/b9873ab72869e3e7bd28a0e8d465ae38c01db98d) contains the deployment preparation. The table shows the recommended Render configuration. Dashboard settings and deployment logs were outside the public checks.
 
-A synthetic hosted API check reproduced the worked demonstration, including the contradictory deadline. Analysis, clarification and restore returned HTTP 200 with `Cache-Control: no-store`. The restored result matched the final clarification response. Full hosted browser verification remains pending.
+A synthetic hosted API check of the earlier build reproduced its restaurant demonstration, including the contradictory deadline. Analysis, clarification and restore returned HTTP 200 with `Cache-Control: no-store`. The restored result matched the final clarification response. The latest release was verified locally. Full verification of this release on the hosted service remains pending.
 
 | Render setting | Value |
 | --- | --- |
@@ -503,7 +511,7 @@ The project was developed incrementally during the Round 2 build period. Each ph
 | 9 | Progress tracking and optional local persistence | `a5ed315` |
 | 10 | Release-candidate tests, bug fixes and documentation | `5857bcd` |
 | 11 | Render deployment preparation | `b9873ab` |
-| 12 | Project documentation and submission preparation. Independent verification remains pending. | In progress |
+| 12 | Documentation, Living Brief redesign, requirement intelligence and final submission verification | Round 2 release |
 
 ### Changes from the Round 1 concept
 
@@ -524,7 +532,7 @@ Current limitations:
 - Budget and deadline grouping can confuse distinct milestones or amounts with contradictions.
 - One saved workspace per browser origin/profile, 20 history entries and 600 characters per answer; restoration needs a reachable backend.
 - Free hosting cold starts and limited compute can affect responsiveness. Concurrent load testing is not established.
-- Generic and specific mentions of the same website can appear as separate deliverables. Generic wording can leave scope unresolved, and unsupported booking workflow or mobile acceptance phrasing can require manual review.
+- Recognised generic references to established products are deduplicated. Unfamiliar references can still duplicate an item or leave scope unresolved. Unsupported booking workflow or mobile acceptance wording can require manual review.
 - **Known limitations:** Relative calendar references (such as *"next Friday"* or *"end of month"*) and general spelled-out currency amounts (beyond *"fifty thousand rupees"*) are not automatically resolved and are retained for manual review. The server stamps new entries and validates saved entries’ format and non-future date, but does not authenticate saved history, so a user editing their own saved workspace can alter their own dates and approvals.
 
 ### Proposed Round 3 improvements (not implemented)
@@ -540,11 +548,11 @@ Current limitations:
 | Member | Contribution / responsibility |
 | --- | --- |
 | Vishal C | Leads application development, including backend, frontend, Git workflow, test supervision, deployment preparation and documentation, with Codex assistance. |
-| Rudra R | Assigned independent testing, usability feedback and documentation support. Completed independent testing has not been verified for this README. |
+| Rudra R | Implemented and tested fixes for project budgets versus non-project costs, server-stamped clarification dates and IST replay, expanded page-name handling, and frontend line-ending normalisation. See [initial fixes](https://github.com/vishalchandrasekar111/BriefReady/commit/ac86fbf37623506e494961c8e2f0d2e3ed227bbf) and [follow-up fixes](https://github.com/vishalchandrasekar111/BriefReady/commit/324f7d888fb678299bb560adfba2d50c6be62b91). |
 
-The Round 1 proposed frontend/backend division changed during implementation. Vishal led both implementation layers; Rudra's independent review remains pending in this snapshot. Do not interpret this table as evidence of unperformed work.
+Vishal led the overall implementation. Rudra’s reviewed fixes and regression tests are recorded in Git. Complete independent sign-off on the final redesign remains pending.
 
-**AI assistance disclosure:** OpenAI Codex was used significantly to generate and modify code, automate tests, investigate issues and prepare deployment documentation under Vishal's direction. ChatGPT assisted with architecture planning, development prompts, review of reported results and README drafting. The development commits disclose significant Codex assistance. The deployed product itself does not use generative AI at runtime. Team members remain responsible for verifying, understanding and demonstrating the implementation.
+**AI assistance disclosure:** OpenAI Codex was used significantly to generate and modify code, automate tests, investigate issues and prepare deployment documentation under Vishal's direction. ChatGPT assisted with architecture planning, development prompts, review of reported results and README drafting. Codex also assisted significantly with the Living Brief redesign, the requirement reconciliation fixes and release verification. The development commits disclose that assistance. The deployed product itself does not use generative AI at runtime. Team members remain responsible for verifying, understanding and demonstrating the implementation.
 
 ---
 

@@ -5,6 +5,9 @@ import pytest
 from app import app
 
 
+# Revised gate policy: S04/S23 omit a project deadline, S06 has a tentative
+# extra feature alongside confirmed core functionality, and S08/S12/S21
+# leave provider selection open. Those open decisions are still reviewed.
 SCENARIOS = [
     ("S01", "Build a restaurant website with a homepage and contact form. We will provide the content. Deliver within three weeks.",
      "website", "Passed", [("contact form", "Confirmed", "inclusion")], (), None),
@@ -13,15 +16,15 @@ SCENARIOS = [
     ("S03", "Could you make something simple and attractive for us? I need it quickly.",
      None, "Not passed", [("simple", "Unclear", "inclusion"), ("quickly", "Unclear", "inclusion")], (), None),
     ("S04", "Build a school website with a homepage and contact form. We will provide the content.",
-     "website", "Not passed", [("Budget amount", "Missing", None), ("Delivery date or duration", "Missing", None)], (), None),
+     "website", "Passed", [("Budget amount", "Missing", None), ("Delivery date or duration", "Missing", None)], (), None),
     ("S05", "Build a restaurant website with a homepage and contact form. We do not need online payments. We will provide the content. Deliver within two weeks.",
      "website", "Passed", [("online payments", "Confirmed", "exclusion")], ("online payments",), None),
     ("S06", "Build a business website with a homepage and a contact form. Maybe add user login. We will provide the content. Deliver within three weeks.",
-     "website", "Not passed", [("user login", "Unclear", "inclusion")], ("user login",), None),
+     "website", "Passed", [("user login", "Unclear", "inclusion")], ("user login",), None),
     ("S07", "Build a restaurant website. Add online payments. Do not add online payments.",
      "website", "Not passed", [("online payments", "Unclear", "inclusion"), ("online payments", "Unclear", "exclusion")], ("online payments",), None),
     ("S08", "Build an inventory app. Add online payment. Add online payments.",
-     "software", "Not passed", [("online payment", "Confirmed", "inclusion"), ("online payments", "Confirmed", "inclusion")], (), None),
+     "software", "Passed", [("online payment", "Confirmed", "inclusion"), ("online payments", "Confirmed", "inclusion")], (), None),
     ("S09", "Build an inventory app with user login, a search bar and email notifications. Include source code. Deliver by 2026-12-20.",
      "software", "Passed", [("user login", "Confirmed", "inclusion"), ("search bar", "Confirmed", "inclusion"), ("email notifications", "Confirmed", "inclusion")], (), None),
     ("S10", "Build a restaurant website with a homepage and online table booking. Staff approve each booking. The client will provide the content. Deliver within two weeks.",
@@ -29,7 +32,7 @@ SCENARIOS = [
     ("S11", "Build a business website with a homepage and online payments. Use Stripe for online payments. The client will provide the content. Deliver within two weeks.",
      "website", "Passed", [("Use Stripe for online payments", "Confirmed", "inclusion")], (), None),
     ("S12", "Build a business website with a homepage and online payments. The client will provide the content. Deliver within two weeks.",
-     "website", "Not passed", [("online payments", "Confirmed", "inclusion")], (), None),
+     "website", "Passed", [("online payments", "Confirmed", "inclusion")], (), None),
     ("S13", "Automate our customer handover using a physical kiosk with rotating QR cards.",
      None, "Not passed", [], (), "physical kiosk"),
     ("S14", "Build a restaurant website and an inventory app with user login.",
@@ -47,11 +50,11 @@ SCENARIOS = [
     ("S20", "Build a restaurant website with a homepage and online table booking. Staff approve each booking. Bookings are automatically confirmed. We will provide the content. Deliver within three weeks.",
      "website", "Not passed", [("Bookings are automatically confirmed", "Confirmed", "inclusion")], (), None),
     ("S21", "Build a business website with a homepage and online payments. Customers pay $10 per booking. The client will provide the content. Deliver within three weeks.",
-     "website", "Not passed", [("Budget amount", "Missing", None)], (), "$10 per booking"),
+     "website", "Passed", [("Budget amount", "Missing", None)], (), "$10 per booking"),
     ("S22", "Build a restaurant website. We do not need online payments or a contact form.",
      "website", "Not passed", [("online payments", "Confirmed", "exclusion"), ("contact form", "Confirmed", "exclusion")], ("online payments", "contact form"), None),
     ("S23", "Build a restaurant website with a homepage and contact form. The client will provide the content. Customers pay within two days.",
-     "website", "Not passed", [("Delivery date or duration", "Missing", None)], (), "Customers pay within two days"),
+     "website", "Passed", [("Delivery date or duration", "Missing", None)], (), "Customers pay within two days"),
     ("S24", "Build a business website with a homepage, contact form and online table booking. We will provide the content. You will handle hosting. Deliver within three weeks. Budget is $5,000. Acceptance criteria: pages load in 2 seconds.",
      "website", "Not passed", [("online table booking", "Confirmed", "inclusion")], (), None),
 ]
