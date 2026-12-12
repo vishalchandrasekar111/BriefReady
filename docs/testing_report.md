@@ -395,3 +395,7 @@ The final Chrome and Edge release smoke run covered the restaurant and non-resta
 The revised gate evaluates confirmed scope and core functionality for recognised profiles, plus applicable deadlines, page scope, content ownership, deliverables, budget contradictions, booking workflows and provider constraints. Optional questions remain discoverable without becoming blockers. Weights and the 60% guidance threshold are unchanged.
 
 Rudra authored the reviewed budget, page-name, IST, server-stamped date and line-ending fixes in `ac86fbf` and `324f7d8`. OpenAI Codex significantly assisted the redesign, rule and reconciliation changes, and automated browser verification under Vishal’s direction. This run does not constitute independent human sign-off. The release is locally verified; Linux WSGI and full hosted checks remain deployment verification tasks.
+
+## Targeted reliability candidate
+
+See the [final reliability verification](final_reliability_verification.md) for the five hosted-baseline and local-browser comparisons, exact clipboard outputs, restaurant calculations, and current test counts. The comparison uses simulated AI-assisted scenarios with zero independent human participants.

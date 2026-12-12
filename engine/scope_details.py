@@ -4,7 +4,7 @@ import re
 
 
 _PAGE_COUNTS = {name: i for i, name in enumerate(("one", "two", "three", "four", "five"), 1)}
-_PAGE_COUNT = re.compile(r"(\d+|one|two|three|four|five)\s+pages?", re.I)
+_PAGE_COUNT = re.compile(r"(\d{1,4}|one|two|three|four|five)\s+pages?", re.I)
 _PAGE_NAME = re.compile(
     r"(?:home|about(?:\s+us)?|menu|contact(?:\s+us)?|gallery|services?|pricing|blog|"
     r"products?|faq|book(?:ing)?|testimonials?|reviews?|(?:our\s+)?team|"

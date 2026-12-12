@@ -397,11 +397,19 @@ function visibleQuestions() {
         : analysis.clarifications.prioritised_questions;
 }
 
-function answerEditor(decisionId, editorId, allowDefer = true) {
+function answerEditor(decisionId, editorId, allowDefer = true, canSupersede = false) {
     const details = get("answer-editor-template").content.firstElementChild.cloneNode(true);
     const editor = details.querySelector("form");
     const answer = editor.querySelector("textarea");
     const approval = editor.querySelector("input");
+    const supersession = element("input");
+    supersession.type = "checkbox";
+    supersession.name = "supersedes";
+    if (canSupersede) {
+        const label = element("label", undefined, "approval-label");
+        label.append(supersession, " The client confirmed that this final answer replaces all previous alternatives for this decision.");
+        approval.closest("label").after(label);
+    }
     const defer = editor.querySelector("[data-defer]");
     const error = editor.querySelector(".form-error");
     error.id = `error-${editorId}`;
@@ -417,6 +425,7 @@ function answerEditor(decisionId, editorId, allowDefer = true) {
     };
     answer.addEventListener("input", () => {
         approval.checked = false;
+        supersession.checked = false;
         showError();
     });
     approval.addEventListener("change", () => showError());
@@ -434,6 +443,7 @@ function answerEditor(decisionId, editorId, allowDefer = true) {
         }
         void applyClarification({
             action: "answer", decision_id: decisionId, answer: answer.value, client_approved: true,
+            ...(canSupersede && supersession.checked ? { supersedes: true } : {}),
         }, showError);
     });
     defer.addEventListener("click", () => {
@@ -446,6 +456,7 @@ function answerEditor(decisionId, editorId, allowDefer = true) {
             details.open = true;
             answer.value = value;
             approval.checked = false;
+            supersession.checked = false;
             showError();
             answer.focus();
         },
@@ -488,7 +499,7 @@ function renderQuestions() {
     if (!selected) {
         inspector.append(element("p", optional.length ? "No priority questions. Choose an optional detail to clarify it." : "No open clarification questions."));
     } else {
-        const editor = answerEditor(selected.decision_id, selected.id);
+        const editor = answerEditor(selected.decision_id, selected.id, true, selected.can_supersede);
         const related = analysis.requirements.filter((item) => selected.requirement_ids.includes(item.id));
         const hasEvidence = related.some((row) => verifiedSpan(row, analysis));
         const prompt = hasEvidence && selected.requirement_kind !== "features"
@@ -501,6 +512,15 @@ function renderQuestions() {
         for (const row of related) {
             const evidence = evidenceButton(row, analysis);
             if (evidence) inspector.append(element("p", row.quotation, "quotation small"), evidence);
+        }
+        if (selected.can_supersede) {
+            for (const record of analysis.clarification_history) {
+                if (record.outcome !== "Conflict" || record.entry.decision_id !== selected.decision_id
+                    || !record.evidence || related.some((row) => row.quotation === record.evidence.quotation)) continue;
+                const proof = { ...record.evidence, description: selected.label };
+                const button = evidenceButton(proof, analysis, "Highlight earlier answer");
+                if (button) inspector.append(element("p", proof.quotation, "quotation small"), button);
+            }
         }
         if (selected.suggested_options.length) {
             const options = element("ul", undefined, "suggestions");
@@ -548,6 +568,12 @@ function renderHistory(result) {
         if (record.evidence) {
             const evidence = evidenceButton({ ...record.evidence, description: name }, result, "Highlight recorded answer");
             if (evidence) details.append(evidence);
+        }
+        for (const row of result.historical_requirements ?? []) {
+            if (row.superseded_by !== record.id) continue;
+            details.append(element("p", `Superseded · ${row.quotation ?? row.description}`, "quotation small"));
+            const button = evidenceButton(row, result, "Highlight superseded evidence");
+            if (button) details.append(button);
         }
         item.append(details);
         if (record.outcome === "Confirmed" && !open.has(record.entry.decision_id)
@@ -841,7 +867,7 @@ async function applyClarification(update, showError) {
         const outcome = {
             Confirmed: confirmedAnswerFeedback(current, result, record),
             Unclear: "Answer recorded, but the decision remains open.",
-            Conflict: "Conflict with an earlier requirement. Review both sources before changing the decision.",
+            Conflict: record.reason,
             Deferred: "Decision deferred.",
         };
         status.textContent = [outcome[record.outcome], record.outcome === "Unclear" ? record.reason : ""]

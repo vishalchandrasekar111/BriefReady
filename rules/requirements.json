@@ -17,7 +17,7 @@
       "project_scope": {
         "label": "Project scope",
         "kind": "objective",
-        "specificity_pattern": "^(?!(?:web\\s*sites?|online stores?|(?:web |mobile |desktop |custom )?(?:apps?|applications?|software|platforms?))$).+"
+        "specificity_pattern": "^(?!(?:web\\s*sites?|(?:web |mobile |desktop |custom )?(?:apps?|applications?|software|platforms?))$).+"
       },
       "page_scope": {
         "when_observed": "website",
@@ -82,6 +82,9 @@
     "filler": "\\b(?:I|we|it|us|my|our|the|a|an|and|or|with|to|for|of|is|are|be|in|on|actually|build|create|develop|make|need(?:ed|s)?|want(?:ed|s)?|requir(?:e[sd]?|ing)|includ(?:e[sd]?|ing)|add|have|deliver|please|budget|hello|hi|thanks|thank you)\\b"
   },
   "rules": [
+    {"id": "delegate_stack_options", "decision": "technology", "delegated": true, "pattern": "\\b(?:you|(?:the\\s+)?developer)\\s+(?:can|may)\\s+(?:choose|select)\\s+(?:React|Vue|Angular|Svelte|Django|Flask|Laravel)(?:\\s+or\\s+(?:React|Vue|Angular|Svelte|Django|Flask|Laravel))+\\b"},
+    {"id": "payment_methods", "decision": "features", "pattern": "\\b(?:customers?|users?|buyers?)\\s+(?:can|may|must)\\s+pay\\s+(?:by|using|via)\\s+(?:card|UPI|bank transfer|cash)(?:\\s+(?:or|and)\\s+(?:card|UPI|bank transfer|cash))+\\b"},
+    {"id": "technology_choice", "decision": "technology", "pattern": "\\b(?:React|Vue|Angular|Svelte|Django|Flask|Laravel)\\b"},
     {"id": "delegate_pages", "decision": "pages", "delegated": true, "pattern": "\\b(?:you|(?:the\\s+)?developer)\\s+(?:can|may|should|will)\\s+(?:choose|decide(?:\\s+on)?)\\s+(?:the\\s+)?(?:page structure|page layout)\\b"},
     {"id": "delegate_design", "decision": "design", "delegated": true, "pattern": "\\b(?:(?:you|(?:the\\s+)?developer)\\s+(?:can|may|should|will)\\s+)?(?:choose|decide(?:\\s+on)?)\\s+(?:the\\s+|a\\s+suitable\\s+)?(?:layout|colours?|colors?|fonts?)\\b"},
     {"id": "delegate_payment", "decision": "payment_provider", "delegated": true, "pattern": "\\b(?:use|choose|select)\\s+any\\s+(?:suitable\\s+)?payment\\s+(?:provider|gateway)\\b"},
@@ -89,19 +92,19 @@
     {
       "id": "website",
       "decision": "objective",
-      "pattern": "\\b(?:(?:restaurant|business|company|portfolio|personal|school|hotel|nonprofit|e[- ]commerce|marketing|corporate|gym|fitness|educational|education|healthcare(?:\\s+appointment)?|travel|event(?:\\s+management)?|retail|dental|museum|bakery|clinic|community)\\s+(?:web\\s*sites?|sites?|landing pages?)|web\\s*sites?|online stores?)\\b",
+      "pattern": "\\b(?:(?:photography(?:\\s+portfolio)?|restaurant|business|company|portfolio|personal|school|hotel|nonprofit|e[- ]commerce|marketing|corporate|gym|fitness|educational|education|healthcare(?:\\s+appointment)?|travel|event(?:\\s+management)?|retail|dental|museum|bakery|clinic|community)\\s+(?:web\\s*sites?|sites?|landing pages?)|web\\s*sites?|online stores?)\\b(?:\\s+for\\s+(?:(?:a|an|the|our)\\s+)?(?:[\\w-]+\\s+){0,4}?(?:coordination|management|tracking|scheduling|booking|shop|store|studio|gym|clinic|restaurant|school|agency|business|practice|nonprofit)\\b)?",
       "project_type": "website"
     },
     {
       "id": "software",
       "decision": "objective",
-      "pattern": "\\b(?:data\\s+dashboards?|(?:(?:inventory|booking|mobile|web|desktop|management|tracking|custom|internal|Android|iOS|business|hospital|library|student|billing|invoicing|accounting|employee|task|scheduling)\\s+)*(?:applications?|apps?|software|platforms?|management systems?))\\b",
+      "pattern": "\\b(?:data\\s+dashboards?|(?:(?:inventory|booking|mobile|web|desktop|management|tracking|custom|internal|Android|iOS|business|hospital|library|student|billing|invoicing|accounting|employee|task|scheduling)\\s+)*(?:applications?|apps?|software|platforms?|management systems?))\\b(?:\\s+for\\s+(?:(?:a|an|the|our)\\s+)?(?:[\\w-]+\\s+){0,4}?(?:coordination|management|tracking|scheduling|booking|shop|store|studio|gym|clinic|restaurant|school|agency|business|practice|nonprofit)\\b)?",
       "project_type": "software"
     },
     {
       "id": "pages",
       "decision": "pages",
-      "pattern": "\\b(?:home|about(?: us)?|contact(?: us)?|menu|products?|services?|pricing|blog|FAQ|checkout|reservations?|gallery|team)(?:\\s*[,/]\\s*(?:and\\s+)?|\\s+and\\s+)(?:home|about(?: us)?|contact(?: us)?|menu|products?|services?|pricing|blog|FAQ|checkout|reservations?|gallery|team)(?:(?:\\s*[,/]\\s*(?:and\\s+)?|\\s+and\\s+)(?:home|about(?: us)?|contact(?: us)?|menu|products?|services?|pricing|blog|FAQ|checkout|reservations?|gallery|team))*\\s+pages?\\b|\\b(?:home\\s?page|(?:about(?: us)?|contact(?: us)?|menu|products?|services?|pricing|blog|landing|FAQ|checkout)\\s+pages?|(?:\\d+|one|two|three|four|five)\\s+pages?)\\b"
+      "pattern": "\\b(?:(?:(?:\\d+|one|two|three|four|five)\\s+pages?|\\d{1,4}[- ]page\\s+website|pages?|page names)\\s*:\\s*(?:home|about(?: us)?|menu|contact(?: us)?|gallery|services?|pricing|blog|products?|faq|booking|testimonials?|reviews?|team|story|reservations?|locations?|careers|events|news|portfolio|shop|offers|specials|checkout|cart|landing)(?:\\s+pages?)?(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)(?:home|about(?: us)?|menu|contact(?: us)?|gallery|services?|pricing|blog|products?|faq|booking|testimonials?|reviews?|team|story|reservations?|locations?|careers|events|news|portfolio|shop|offers|specials|checkout|cart|landing)(?:\\s+pages?)?)+|(?:home|about(?: us)?|menu|contact(?: us)?|gallery|services?|pricing|blog|products?|faq|booking|testimonials?|reviews?|team|story|reservations?|locations?|careers|events|news|portfolio|shop|offers|specials|checkout|cart|landing)(?:\\s+pages?)?(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)(?:home|about(?: us)?|menu|contact(?: us)?|gallery|services?|pricing|blog|products?|faq|booking|testimonials?|reviews?|team|story|reservations?|locations?|careers|events|news|portfolio|shop|offers|specials|checkout|cart|landing)(?:\\s+pages?)?)+\\s+pages?)\\b|\\b(?:home|about(?: us)?|contact(?: us)?|menu|products?|services?|pricing|blog|FAQ|checkout|reservations?|gallery|team)(?:\\s*[,/]\\s*(?:and\\s+)?|\\s+and\\s+)(?:home|about(?: us)?|contact(?: us)?|menu|products?|services?|pricing|blog|FAQ|checkout|reservations?|gallery|team)(?:(?:\\s*[,/]\\s*(?:and\\s+)?|\\s+and\\s+)(?:home|about(?: us)?|contact(?: us)?|menu|products?|services?|pricing|blog|FAQ|checkout|reservations?|gallery|team))*\\s+pages?\\b|\\b(?:home\\s?page|(?:about(?: us)?|contact(?: us)?|menu|products?|services?|pricing|blog|landing|FAQ|checkout)\\s+pages?|(?:\\d+|one|two|three|four|five)\\s+pages?)\\b"
     },
     {
       "id": "deliverables",

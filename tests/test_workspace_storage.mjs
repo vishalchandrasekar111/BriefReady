@@ -116,3 +116,11 @@ test("history entries preserve valid recorded_on ISO dates and reject invalid on
         );
     }
 });
+
+test("explicit supersession survives local storage and requires true confirmation", () => {
+    const { storage } = fixture();
+    const entry = {action: "answer", decision_id: "budget", answer: "USD 500", client_approved: true, supersedes: true, recorded_on: "2026-12-12"};
+    storage.write({ ...snapshot, history: [entry] });
+    assert.deepEqual(storage.read().history, [entry]);
+    assert.throws(() => storage.write({ ...snapshot, history: [{ ...entry, supersedes: false }] }), WorkspaceDataError);
+});

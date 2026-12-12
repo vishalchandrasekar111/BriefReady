@@ -8,6 +8,7 @@ from .brief_generator import generate_project_review
 from .classifier import classify
 from .clarity_score import calculate_clarity_score
 from .critical_gate import evaluate_critical_gate
+from .scope_details import page_count, page_keys, page_parts
 from .deadlines import DEADLINE_PATTERN, interpret_deadline, today_ist
 from .evidence import verify_requirement
 
@@ -213,14 +214,57 @@ def _is_product_reference(clause, match, rule, requirements):
     )
 
 
+_OR = re.compile(r"\s*,?\s*or\s+(?:(?:maybe|possibly|perhaps)\s+)?", re.I)
+_REVIEW_FILLER = re.compile(r"^(?:use|launch|(?:the|our|my) project|build a)$", re.I)
+
+
+def _group_alternatives(rows, text):
+    previous = None
+    for row in rows:
+        kind = row["requirement_kind"]
+        if (previous and previous["requirement_kind"] == kind
+                and kind in {"budget", "deadline", "payment_provider", "technology"}
+                and all(r["polarity"] == "inclusion" and not r.get("delegated") for r in (previous, row))
+                and _OR.fullmatch(text[previous["end"]:row["start"]] +
+                                  text[row["start"]:row["end"] - len(row["description"])])):
+            for candidate in (previous, row):
+                candidate.update(status="Unclear", alternative_choice=True,
+                                 decision_id=kind, reason="Choose one of the stated alternatives.")
+        previous = row
+
+
+def _reconcile_page_count(rows):
+    pages = [row for row in rows if row["requirement_kind"] == "pages"
+             and row["status"] == "Confirmed" and row["polarity"] == "inclusion"]
+    counts = [row for row in pages if page_count(row["description"]) is not None]
+    named = [row for row in pages if page_keys(row["description"])]
+    if not counts or not named:
+        return
+    names = set().union(*(page_keys(row["description"]) for row in named))
+    if len(names) == 1 and not all(page_count(row["description"]) == 1 for row in counts):
+        return
+    for row in [*counts, *named]:
+        row["decision_id"] = "pages"
+    if any(page_count(row["description"]) != len(names) for row in counts):
+        for row in [*counts, *named]:
+            row.update(status="Unclear", reason="The stated page count disagrees with the named pages.")
+    else:
+        for row in counts:
+            row["page_count_matched"] = True
+
+
 def _review_gap(text, source_id, start, end, review, next_decision=None):
     gap = text[start:end]
+    if _REVIEW_FILLER.fullmatch(gap.strip(" \t,:-")):
+        return
     context_pattern = _TRAILING_DECISION_CONTEXT.get(next_decision)
     if context_pattern:
         trailing_ctx = context_pattern.search(gap)
         if trailing_ctx:
             end = start + trailing_ctx.start()
             gap = text[start:end]
+    if _REVIEW_FILLER.fullmatch(gap.strip(" \t,:-")):
+        return
     # Retain the original gap in output. Remove filler only when checking if
     # any usable words remain in the gap.
     if not re.search(r"\w", _CONTEXT["filler"].sub("", gap)):
@@ -271,6 +315,15 @@ def extract_request(text: str, source_id: str = "client_request", *, today=today
             if rule["id"] == "payments" and match.group().lower() in {"payment", "payments"} and not (
                 re.search(r"\b(?:no|not|without|exclude|accept|add|include|support|enable|need|want|with)\b",
                           clause[:match.start()], re.I)
+            ):
+                continue
+            if rule["id"] == "technology_choice" and not (
+                clause.strip(" ,:").casefold() == match.group().casefold()
+                or re.search(r"\b(?:use|choose|select|with|stack|framework|prefer)\b", clause[:match.start()], re.I)
+                or re.match(r"\s+or\s+(?:(?:maybe|possibly|perhaps)\s+)?(?:React|Vue|Angular|Svelte|Django|Flask|Laravel)\b",
+                            clause[match.end():], re.I)
+                or matches and matches[-1][1]["id"] == "technology_choice"
+                and _OR.fullmatch(clause[matches[-1][0].end():match.start()])
             ):
                 continue
             if not _is_product_reference(clause, match, rule, requirements):
@@ -338,6 +391,23 @@ def extract_request(text: str, source_id: str = "client_request", *, today=today
                 "reason": reason,
                 **_evidence(text, source_id, clause_start + evidence_start, clause_start + evidence_end),
             }
+            if rule["decision"] == "pages":
+                prefix, separator, names = match.group().partition(":")
+                if separator:
+                    names = names.strip()
+                    count = page_count(prefix)
+                    if count is None:
+                        count = (
+                            int(prefix.split("-")[0]) if re.fullmatch(r"\d{1,4}-page website", prefix, re.I) else None
+                        )
+                    requirement["description"] = names
+                    if count is not None and count != len(page_keys(names)):
+                        requirement.update(status="Unclear", reason=f"The stated page count ({count}) disagrees with the named pages.")
+                    elif len(page_parts(names)) != len(page_keys(names)):
+                        requirement.update(status="Unclear", reason="The page list contains duplicate names.")
+            if rule["decision"] == "technology" and not rule.get("delegated"):
+                requirement["decision_id"] = "technology"
+                requirement["decision_value"] = match.group()
             if rule["decision"] == "deadline":
                 timing = interpret_deadline(match.group(), reference_date)
                 requirement["deadline_kind"] = timing.kind
@@ -395,6 +465,11 @@ def extract_request(text: str, source_id: str = "client_request", *, today=today
                 previous_decision = rule["decision"]
 
         _review_gap(text, source_id, clause_start + previous_end, clause_end, review)
+
+    if sum(row["requirement_kind"] == "objective" and row["polarity"] == "inclusion"
+           for row in requirements) <= 1:
+        _reconcile_page_count(requirements)
+    _group_alternatives(requirements, text)
 
     # Urgency adds no separate unresolved decision when a concrete deadline is stated.
     if any(row.get("deadline_kind") in {"specified", "duration"} and row["status"] == "Confirmed"
@@ -471,4 +546,5 @@ def analyse_request(text: str, source_id: str = "client_request", *, today=today
         **extract_request(text, source_id, today=today),
         "sources": {source_id: text},
         "clarification_history": [],
+        "historical_requirements": [],
     })

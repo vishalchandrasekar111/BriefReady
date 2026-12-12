@@ -5,6 +5,7 @@ import re
 from hashlib import sha256
 from pathlib import Path
 
+from .critical_gate import _conflicting
 from .scope_details import content_assets, joined_names, page_count, page_key, page_parts
 
 
@@ -205,10 +206,21 @@ def _as_question(issue, restaurant, profile, requirements):
         text = "What year is the stated delivery date?"
     if issue["affected_items"]:
         text += " Items to clarify — " + ", ".join(sorted(issue["affected_items"])) + "."
+    if issue["requirement_kind"] == "technology":
+        text = "Which technology did the client choose, or did they delegate the choice?"
     option_key = "restaurant_options" if restaurant and "restaurant_options" in template else "options"
     options = template.get(option_key, []) if template.get("option_profile", profile) == profile else []
     related = [row for row in requirements if row["id"] in issue["requirement_ids"]
                and row.get("requirement_kind") == issue["requirement_kind"]]
+    can_supersede = issue["requirement_kind"] in {"budget", "deadline", "payment_provider", "technology"} and (
+        any(row.get("conflicting") or row.get("alternative_choice") for row in related)
+        or any(word in issue["reason"].casefold() for word in ("contradiction", "conflict"))
+    )
+    if issue["requirement_kind"] == "booking_workflow":
+        # Choosing a workflow cannot resolve a contradiction about booking itself.
+        can_supersede = _conflicting(
+            [row for row in related if row["status"] != "Missing"], _GATE_RULES["booking_workflow"]
+        )
     if any(row.get("conflicting") for row in related) or any(
         word in issue["reason"].casefold() for word in ("contradiction", "conflict", "invalid")
     ):
@@ -233,6 +245,7 @@ def _as_question(issue, restaurant, profile, requirements):
         "question": text,
         "priority": issue["priority"],
         "optional": issue.get("optional", False),
+        "can_supersede": can_supersede,
         "reason": issue["reason"],
         "suggested_options": [{"text": option, "label": _SUGGESTION} for option in options],
         "allow_custom_answer": True,

@@ -131,7 +131,7 @@ def _evaluate_rows(rows, rule, triggers):
     pattern = rule.get("specificity_pattern") or rule.get("owner_pattern")
     if not all(
         _wording(row).strip()
-        and (not pattern or re.search(pattern, _normalise(_wording(row)))
+        and (not pattern or row.get("page_count_matched") or re.search(pattern, _normalise(_wording(row)))
              or rule.get("kind") == "deadline" and row.get("deadline_kind") and row.get("decision_value"))
         and (not row.get("client_confirmation") or (
             _normalise(_wording(row)) not in {"yes", "no", "ok", "okay"}

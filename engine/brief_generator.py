@@ -48,7 +48,8 @@ def _checklist(inclusions):
         if _COUNT_ONLY.fullmatch(text) or "responsive" in text or "mobile-friendly" in text:
             # A page count or responsive constraint belongs in the brief.
             continue
-        key = row.get("decision_id") or f"{kind}:{text}"
+        key = row.get("decision_id") if kind != "pages" or row.get("decision_id") != "pages" else None
+        key = key or f"{kind}:{text}"
         if key not in items:
             items[key] = {
                 "id": "deliverable-" + sha256(key.encode("utf-8", errors="surrogatepass")).hexdigest()[:16],
@@ -94,13 +95,15 @@ def _plain_text(brief):
 def _updated_request(confirmed, unresolved, stated):
     """Summarise current client-attributed decisions without replaying raw answers."""
     sections = (
-        ("Project scope", {"objective", "pages", "deliverables", "features", "booking_workflow", "design"}),
+        ("Project scope", {"objective", "pages", "deliverables", "features", "booking_workflow", "design", "technology"}),
         ("Delivery and ownership", {"deadline", "budget", "content", "hosting", "payment_provider", "acceptance"}),
     )
     lines = ["Here is the project request as currently agreed."]
     unique_records = {}
     for row in confirmed:
-        key = row.get("decision_id") or _normalise(row["description"])
+        key = row.get("decision_id")
+        if not key or key == "pages" and row.get("requirement_kind") == "pages":
+            key = _normalise(row["description"])
         unique_records.setdefault((key, row["polarity"], row.get("delegated", False)), row)
     records = list(unique_records.values())
     included = [r for r in records if r["polarity"] == "inclusion" and not r.get("delegated")]
@@ -150,7 +153,8 @@ def generate_project_review(analysis: dict) -> dict:
     questions, unresolved, conflicts = generate_clarifications(analysis)
     rows = analysis["requirements"]
     by_id = {row["id"]: row for row in rows}
-    confirmed = [row for row in rows if _confirmed(row) and row["id"] not in conflicts]
+    confirmed = [row for row in rows if _confirmed(row) and row["id"] not in conflicts
+                 and not row.get("page_count_matched")]
     inclusions = [row for row in confirmed if row.get("polarity") == "inclusion"]
     categories = {
         category: {"confirmed_requirements": [], "stated_details": [], "to_be_confirmed": []}

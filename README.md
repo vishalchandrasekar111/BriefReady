@@ -265,7 +265,7 @@ A decision is resolved when the evidence is valid, the answer is sufficiently sp
 
 ### 6. Assisted iterative clarification
 
-`engine/clarification_updates.py` validates a target decision, answer and explicit approval, then replays the history and reconciles the answer with the requirement rows it covers. The original quotations remain in the evidence history. A named page list can resolve an agreed count without granting duplicate scoring credit. Vague or irrelevant answers remain unclear when validation cannot establish specificity. Deferral does not improve the score. Conflicting confirmed answers preserve the evidence and reopen the decision. Scores, gate, brief, checklist and questions are regenerated after updates.
+`engine/clarification_updates.py` validates a target decision, answer and explicit approval, then replays the history and reconciles the answer with the requirement rows it covers. The original quotations remain in the evidence history. A named page list can resolve an agreed count without granting duplicate scoring credit. Vague or irrelevant answers remain unclear when validation cannot establish specificity. Deferral does not improve the score. For an open budget, deadline, provider, technology or booking-workflow conflict, a separately confirmed final answer can supersede the earlier choices. Historical evidence stays accessible and workspace restoration replays the same decision. Conflicting confirmed answers preserve the evidence and reopen the decision. Scores, gate, brief, checklist and questions are regenerated after updates.
 
 The backend returns the first and current scores, the difference in percentage points, and an entry-by-entry timeline. A clarification can increase, decrease or leave the score unchanged. The browser preserves compatible checklist states and manually edited brief text.
 
@@ -434,16 +434,16 @@ Local results as of 11 December 2026:
 
 | Check | Result |
 | --- | --- |
-| Python suite on Windows | 425 passed, 1 POSIX-only skip and 1 strict expected failure (427 collected) |
-| JavaScript suite | 8 passed |
-| Total passing tests across the two suites | 433 |
+| Python suite on Windows | 454 passed, 1 POSIX-only skip and 1 strict expected failure (456 collected) |
+| JavaScript suite | 9 passed |
+| Total passing tests across the two suites | 463 |
 | Labelled scenarios | 44 earlier passes; 39 of 40 primary generalisation checks and 10 of 10 narrow holdout checks passed |
 | Final local browser checks | Headless Chrome and Edge 158 at 1440, 1280, 1024, 768 and 390 CSS pixels. Both browsers verified the clarification workflow and updated request clipboard contents. |
 | Dependency and whitespace checks | Passed, with Windows line-ending notices |
 
 Coverage includes extraction, evidence, score invariants, gate independence, generation, clarification, replay, API validation, safe rendering and local storage. The 24 scenarios are regression cases, not an independently validated extraction accuracy benchmark. The POSIX-only test was not reported as executed on Render; successful Gunicorn startup is separate evidence.
 
-See [release verification](docs/testing_report.md#round-2-release-verification) and [the 50-case evaluation](docs/generalisation_evaluation.md) for actual outputs and limitations.
+See [targeted reliability verification](docs/final_reliability_verification.md) for the five simulated usability scenarios, their local Chrome and Edge replay, and the supersession demonstration. The earlier evaluation had zero human participants. See [release verification](docs/testing_report.md#round-2-release-verification) and [the 50-case evaluation](docs/generalisation_evaluation.md) for actual outputs and limitations.
 
 ### Local performance
 

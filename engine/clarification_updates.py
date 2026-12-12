@@ -67,6 +67,10 @@ def _entry(value, today=_today):
     allowed_answer = {"action", "decision_id", "answer", "client_approved"} | ({"recorded_on"} & keys)
     if action == "defer" and keys == allowed_defer:
         return value.copy()
+    if "supersedes" in keys:
+        if value["supersedes"] is not True:
+            raise ClarificationError("Explicit supersession confirmation must be true.")
+        allowed_answer.add("supersedes")
     if action != "answer" or keys != allowed_answer:
         raise ClarificationError("Provide an answer with explicit client approval, or defer the decision.")
     answer = value["answer"]
@@ -81,7 +85,7 @@ def _target(analysis, decision_id):
     for question in analysis["clarifications"]["all_questions"]:
         if decision_id == question["decision_id"]:
             return {key: question[key] for key in (
-                "decision_id", "label", "category", "requirement_kind", "requirement_ids"
+                "decision_id", "label", "category", "requirement_kind", "requirement_ids", "can_supersede"
             )}
     # A later answer can contradict an answer recorded earlier in this session.
     for item in reversed(analysis["clarification_history"]):
@@ -279,10 +283,18 @@ def _answer_guidance(kind):
     }.get(kind, "State the specific requirement or exclusion the client approved.")
 
 
+def _can_supersede(analysis, decision_id):
+    return any(q["decision_id"] == decision_id and q["can_supersede"]
+               for q in analysis["clarifications"]["all_questions"])
+
+
 def _apply(analysis, entry, today=_today):
     target = _target(analysis, entry["decision_id"])
     rows = analysis["requirements"]
+    if entry.get("supersedes") and not _can_supersede(analysis, entry["decision_id"]):
+        raise ClarificationError("Only an open conflict or choice can be superseded.")
     history = analysis["clarification_history"]
+    historical = analysis["historical_requirements"]
     sources = dict(analysis["sources"])
     index = len(history) + 1
     item = {
@@ -328,7 +340,30 @@ def _apply(analysis, entry, today=_today):
                 "reason": item["attribution"],
                 "client_confirmation": {"confirmed": True, "source_id": source_id, "answer": answer},
             }
-            rows, conflicts = _update_rows(rows, target, candidate)
+            related = _related_rows(rows, target)
+            alternatives = [row for row in related if row.get("alternative_choice")]
+            if entry.get("supersedes"):
+                if candidate["polarity"] != "inclusion" or any(
+                    row["polarity"] == "exclusion" and _contradicts(row, candidate, kind)
+                    for row in related
+                ):
+                    raise ClarificationError("Choose an included value that respects explicit exclusions.")
+                if proof["evidence_verification"]["status"] != "Verified":
+                    raise ClarificationError("The final answer must have verified evidence.")
+                previous = [row for row in related if row["polarity"] != "exclusion"]
+                retired = {row["id"] for row in previous}
+                historical = [*historical, *[
+                    {**row, "superseded_by": item["id"], "superseded_on": entry.get("recorded_on")}
+                    for row in previous if row["status"] != "Missing"
+                ]]
+                candidate["id"] = f"req-supersession-{index:03d}"
+                rows = [row for row in rows if row["id"] not in retired] + [candidate]
+                item["superseded_requirement_ids"] = sorted(retired)
+                conflicts = set()
+            elif alternatives:
+                conflicts = {row["id"] for row in alternatives}
+            else:
+                rows, conflicts = _update_rows(rows, target, candidate)
             if not conflicts and kind == "objective" and candidate.get("project_type") in _LIBRARY["missing"]:
                 existing = {_kind(row) for row in rows if row.get("status") != "Missing"} | {
                     row.get("decision_id") for row in rows if row.get("decision_id")
@@ -352,14 +387,19 @@ def _apply(analysis, entry, today=_today):
                         next_number += 1
             item.update(
                 outcome="Conflict" if conflicts else "Confirmed",
-                reason="The answer conflicts with existing evidence. Both sources were retained for review."
-                if conflicts else "The client-attributed answer updated the decision.",
+                reason="The answer conflicts with existing evidence. Review both sources before changing the decision."
+                if conflicts else ("The final answer superseded earlier values." if entry.get("supersedes")
+                                   else "The client-attributed answer updated the decision."),
                 requirement_ids=sorted(conflicts) if conflicts else [candidate["id"]],
             )
             item["target"] = {**target, "requirement_ids": item["requirement_ids"]}
-    return refresh_analysis({
+    updated = refresh_analysis({
         **analysis, "requirements": rows, "sources": sources, "clarification_history": [*history, item],
+        "historical_requirements": historical,
     }, item)
+    if item["outcome"] == "Conflict" and _can_supersede(updated, entry["decision_id"]):
+        item["reason"] = "Confirm that the final answer supersedes the earlier values to close this conflict."
+    return updated
 
 
 def restore_analysis(text: str, history: list, today=_today) -> dict:

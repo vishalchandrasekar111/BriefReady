@@ -45,17 +45,16 @@ function validateEntry(entry, answerLimit) {
             ? { action: entry.action, decision_id: entry.decision_id, recorded_on: entry.recorded_on }
             : { action: entry.action, decision_id: entry.decision_id };
     }
-    const answerKeys = hasRecordedOn
-        ? "action,answer,client_approved,decision_id,recorded_on"
-        : "action,answer,client_approved,decision_id";
-    if (entry.action === "answer" && keys === answerKeys
+    const supersedes = "supersedes" in entry;
+    const answerKeys = "action,answer,client_approved,decision_id"
+        + (hasRecordedOn ? ",recorded_on" : "") + (supersedes ? ",supersedes" : "");
+    if (entry.action === "answer" && keys === answerKeys && (!supersedes || entry.supersedes === true)
         && entry.client_approved === true && validText(entry.answer, answerLimit)) {
-        return hasRecordedOn
-            ? {
-                action: entry.action, decision_id: entry.decision_id,
-                answer: entry.answer, client_approved: true, recorded_on: entry.recorded_on,
-            }
-            : { action: entry.action, decision_id: entry.decision_id, answer: entry.answer, client_approved: true };
+        return {
+            action: entry.action, decision_id: entry.decision_id, answer: entry.answer, client_approved: true,
+            ...(hasRecordedOn ? { recorded_on: entry.recorded_on } : {}),
+            ...(supersedes ? { supersedes: true } : {}),
+        };
     }
     throw new WorkspaceDataError("The saved workspace contains an invalid or unapproved answer.");
 }
